@@ -159,6 +159,11 @@ class Screen:
         self._move(coordinate)
         self._with_mods(text, lambda: pyautogui.click(button=button, clicks=clicks, interval=0.04))
 
+    def click_real(self, x: int, y: int, button="left", clicks=1):
+        """Click at real screen pixels (used for accessibility-tree elements)."""
+        pyautogui.moveTo(x, y, duration=self.mouse_speed)
+        pyautogui.click(button=button, clicks=clicks, interval=0.04)
+
     def drag(self, start, end, text=None):
         self._move(start)
         x, y = self.to_real(end)

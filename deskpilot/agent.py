@@ -6,13 +6,19 @@ Speed and token choices:
   result, so Claude never spends a round trip just to look.
 - Screenshots are ~1k tokens (see screen.py); old ones are cleared server-side once context grows.
 - A short, stable system prompt and prompt caching keep each request cheap.
+- Cache pre-warm: as soon as the user starts typing, a zero-output request loads the tools, system
+  prompt and current screenshot into Claude's cache, so the real first request skips that prefill.
+- Accessibility tree: ui_elements / click_element / type_into hit controls by name, not by guessing pixels.
 """
 import threading
 import time
 
 import anthropic
 
+from .a11y import Accessibility
 from .screen import Screen
+
+WARM_SHOT_MAX_AGE = 90     # seconds a pre-warmed screenshot stays valid for the first request
 
 MODEL = "claude-opus-5-5"
 BETAS = [
@@ -69,6 +75,48 @@ CUSTOM_TOOLS = [
         },
         "eager_input_streaming": True,
     },
+    {
+        "name": "ui_elements",
+        "description": "List the labelled controls (buttons, fields, links, menu items, tabs...) of the active "
+                       "window from the accessibility tree, numbered, with screenshot coordinates. Use it "
+                       "before clicking named controls; it's more precise than pixels.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"contains": {"type": "string", "description": "Only names containing this text"}},
+            "additionalProperties": False,
+        },
+        "eager_input_streaming": True,
+    },
+    {
+        "name": "click_element",
+        "description": "Click a control by its number from the latest ui_elements list.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "click": {"type": "string", "enum": ["left", "double", "right"]},
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+        "eager_input_streaming": True,
+    },
+    {
+        "name": "type_into",
+        "description": "Replace the text of a field (by number from ui_elements) with `text`. "
+                       "Set submit to press Return afterwards.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "text": {"type": "string"},
+                "submit": {"type": "boolean"},
+            },
+            "required": ["id", "text"],
+            "additionalProperties": False,
+        },
+        "eager_input_streaming": True,
+    },
 ]
 
 
@@ -76,6 +124,7 @@ def system_prompt(screen: Screen) -> str:
     # Kept short and fixed (no timestamps) so it caches across every request.
     return f"""You operate the user's Windows PC. Screen: {screen.sw}x{screen.sh}.
 - Be fast: chain several actions per turn. Prefer keyboard shortcuts and Windows search (super, type, Return).
+- To click a named button, field, link or menu item, prefer ui_elements then click_element / type_into; use pixel clicks for anything not listed.
 - After your last action each turn you automatically get a screenshot. Only call screenshot mid-turn if you must look before continuing.
 - The DeskPilot bar on screen is you; never interact with it.
 - The user may take over; if a result says you were paused, re-check the screen.
@@ -94,7 +143,18 @@ def _valid(name: str, a) -> bool:
         return isinstance(a.get("description"), str)
     if name == "annotate":
         return a.get("shape") in ("circle", "box", "arrow", "label")
+    if name == "click_element":
+        return isinstance(a.get("id"), int) and a.get("click", "left") in ("left", "double", "right")
+    if name == "type_into":
+        return isinstance(a.get("id"), int) and isinstance(a.get("text"), str)
+    if name == "ui_elements":
+        return isinstance(a.get("contains", ""), str)
     return True
+
+
+def _acts(result: dict) -> bool:
+    """Did this tool call change the screen (so a fresh screenshot is worth sending)?"""
+    return result.get("toolset_name") == "computer" or result.get("_kind") in ("click_element", "type_into")
 
 
 class Agent:
@@ -103,7 +163,10 @@ class Agent:
         self.guard = guard
         self.screen = screen
         self.tier = tier
-        self.client = anthropic.Anthropic()
+        self._client = None
+        self.a11y = Accessibility(screen)
+        self._warm = None                 # (screenshot block, time) from the cache pre-warm
+        self._warming = False
         self.messages: list = []
         self._pending: list = []          # blocks to put in front of the next user message
         self._notes: list[str] = []       # things the user typed mid-task (already worded)
@@ -116,6 +179,49 @@ class Agent:
         self.resume_flag.set()
         self.busy = False
         self.usage = {"in": 0, "cached": 0, "out": 0}
+
+    @property
+    def client(self):
+        if self._client is None:          # created lazily so a key entered at first run is picked up
+            self._client = anthropic.Anthropic()
+        return self._client
+
+    @client.setter
+    def client(self, c):
+        self._client = c
+
+    # ---- cache pre-warm: called on the first keystroke -----------------
+    def prewarm(self):
+        """Load tools + system prompt + the current screen into Claude's cache while the user types.
+        A max_tokens=0 request bills no output and returns right after prefill."""
+        if self.busy or self._warming or self.messages:
+            return
+        if self._warm and time.monotonic() - self._warm[1] < 60:
+            return
+        self._warming = True
+
+        def run():
+            try:
+                shot = self._cached_shot(self.screen.screenshot())
+                self._warm = (shot, time.monotonic())
+                kw = self._params()
+                kw.update(max_tokens=0, messages=[{"role": "user", "content": [shot, {"type": "text", "text": "…"}]}])
+                self.client.beta.messages.create(**kw)
+            except Exception:
+                pass                       # warming is best-effort; the real request still works
+            finally:
+                self._warming = False
+        threading.Thread(target=run, daemon=True).start()
+
+    @staticmethod
+    def _cached_shot(block: dict) -> dict:
+        return {**block, "cache_control": {"type": "ephemeral"}}
+
+    def _first_shot(self) -> dict:
+        if self._warm and time.monotonic() - self._warm[1] < WARM_SHOT_MAX_AGE:
+            shot, self._warm = self._warm[0], None      # identical bytes -> cache hit
+            return shot
+        return self._cached_shot(self.screen.screenshot())
 
     # ---- control from the UI / guard --------------------------------
     def _note(self, text: str):
@@ -205,7 +311,8 @@ class Agent:
         try:
             self._loop(text)
         except anthropic.AuthenticationError:
-            self.ui.log("error", "Not signed in. Run `ant auth login` or set ANTHROPIC_API_KEY, then restart.")
+            self.ui.log("error", "Your Anthropic API key is missing or was rejected.")
+            self.ui._call(self.ui.ask_key, "Your API key is missing or was rejected. Paste a working key.")
         except anthropic.RateLimitError:
             self.ui.log("error", "Rate limited by the API. Wait a moment and try again.")
         except anthropic.APIStatusError as e:
@@ -233,8 +340,12 @@ class Agent:
 
     def _loop(self, text: str, max_turns: int = 80):
         self.usage = {"in": 0, "cached": 0, "out": 0}
-        # Send the screen up front: Claude can act on its very first turn.
-        self._user_message([{"type": "text", "text": text}, self.screen.screenshot()])
+        # Send the screen up front so Claude can act on its very first turn. In a fresh conversation the
+        # screenshot comes first with a cache breakpoint, so it reuses what prewarm() already cached.
+        if self.messages:
+            self._user_message([{"type": "text", "text": text}, self.screen.screenshot()])
+        else:
+            self._user_message([self._first_shot(), {"type": "text", "text": text}])
         for _ in range(max_turns):
             self.resume_flag.wait()
             if self.stop_flag.is_set():
@@ -265,6 +376,13 @@ class Agent:
             return bool(self._notes) and not self.stop_flag.is_set()
 
     def _request(self, **extra):
+        kw = self._params()
+        kw.update(extra)
+        kw = {k: v for k, v in kw.items() if v is not None}
+        return self.client.beta.messages.stream(**kw)
+
+    def _params(self) -> dict:
+        """Request fields shared by real requests and the cache pre-warm (they must match to hit the cache)."""
         tier = TIERS.get(self.tier, TIERS["Fast"])
         kw = dict(
             model=MODEL,
@@ -281,9 +399,7 @@ class Agent:
         )
         if tier.get("speed"):
             kw["speed"] = tier["speed"]
-        kw.update(extra)
-        kw = {k: v for k, v in kw.items() if v is not None}
-        return self.client.beta.messages.stream(**kw)
+        return kw
 
     def _turn(self):
         """One request. Runs each tool call as soon as its block is complete."""
@@ -323,8 +439,9 @@ class Agent:
             self.messages, self._pending = [], []
             return None, []
         self.messages.append({"role": "assistant", "content": resp.content})
+        acted = any(_acts(r) for r in results)        # before _attach_screenshot drops the _kind tags
         self._attach_screenshot(results)
-        if self.drafting and any(r.get("toolset_name") == "computer" for r in results):
+        if self.drafting and acted:
             # The user is still typing in the bar: once this batch is done, give keyboard focus
             # back so their keys don't land in the app Claude just opened.
             self.ui.refocus()
@@ -334,7 +451,7 @@ class Agent:
 
     def _attach_screenshot(self, results: list):
         """Add a fresh screenshot to the last computer result, unless Claude just looked."""
-        last = next((r for r in reversed(results) if r.get("toolset_name") == "computer"), None)
+        last = next((r for r in reversed(results) if _acts(r)), None)
         if not last or last.get("_kind") in _NO_SHOT or self.stop_flag.is_set():
             for r in results:
                 r.pop("_kind", None)
@@ -387,10 +504,33 @@ class Agent:
         if name == "annotate":
             self.ui.annotate(a, self.screen)
             return "Shown to the user."
+        if name == "ui_elements":
+            return self.a11y.list(a.get("contains", ""))
+        if name in ("click_element", "type_into"):
+            return self._element_action(name, a)
         if name == "confirm_action":
             ok = self.ui.confirm(a.get("description", "Continue?"), CONFIRM_SECONDS)
             return "approved" if ok else "cancelled by the user - do not do it; ask what they want instead"
         raise ValueError(f"unknown tool {name}")
+
+    def _element_action(self, name: str, a: dict) -> str:
+        s = self.screen
+        x, y = self.a11y.center(a["id"])                    # real screen pixels
+        self.guard.acting_until = time.monotonic() + s.mouse_speed + 0.6 + len(a.get("text", "")) * 0.005
+        self.ui.flash((x, y))
+        self.ui.action(name, {"coordinate": list(s.to_scaled(x, y)), **({"text": a["text"]} if "text" in a else {})})
+        if name == "click_element":
+            btn, n = {"left": ("left", 1), "double": ("left", 2), "right": ("right", 1)}[a.get("click", "left")]
+            s.click_real(x, y, btn, n)
+            return "OK"
+        # type_into: set the value directly when the control allows it, else click, select all, type.
+        if not self.a11y.set_text(a["id"], a["text"]):
+            s.click_real(x, y, "left", 1)
+            s.key("ctrl+a")
+            s.type_text(a["text"])
+        if a.get("submit"):
+            s.key("Return")
+        return "OK"
 
     def _computer(self, name: str, a: dict):
         s = self.screen

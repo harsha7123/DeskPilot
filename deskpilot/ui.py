@@ -302,8 +302,8 @@ class UI:
         self.pill.geometry(f"+{x}+{y}")
         self.card.geometry(f"+{x}+{y - GAP - CARD_H}")
 
-    PAUSE_TO_START = 0.8   # seconds of no typing before the partial request is sent
-    MIN_WORDS = 3
+    PAUSE_TO_START = 0.6   # seconds of no typing before the partial request is sent
+    MIN_WORDS = 2
 
     def _watch_typing(self):
         """Polls the box (also catches Win+H voice typing, which doesn't fire key events)."""
@@ -311,6 +311,8 @@ class UI:
         text = "" if self._ph else self.entry.get().strip()
         now = time.monotonic()
         if text != self._typed:
+            if text and not self._typed and self.agent and not self.agent.busy:
+                self.agent.prewarm()           # first keystroke: get Claude's cache ready
             self._typed, self._typed_at = text, now
         elif (self.early_start and self.agent and text and text != self._drafted
               and now - self._typed_at >= self.PAUSE_TO_START
@@ -359,6 +361,54 @@ class UI:
         _u32.GetWindowRect(self.bar_hwnd, ctypes.byref(rc))
         _u32.GetCursorPos(ctypes.byref(pt))
         return rc.l <= pt.x <= rc.r and rc.t - GAP - CARD_H <= pt.y <= rc.b
+
+    # ================================================================ first-run API key
+    def ask_key(self, reason="Paste your Anthropic API key to get started."):
+        from . import keys
+        d = tk.Toplevel(self.root, bg=CARD)
+        d.overrideredirect(True)
+        d.attributes("-topmost", True)
+        m = self.screen.mon
+        w, h = 560, 200
+        d.geometry(f"{w}x{h}+{m['left'] + (m['width'] - w) // 2}+{m['top'] + (m['height'] - h) // 3}")
+        tk.Label(d, text="DeskPilot setup", fg=FG, bg=CARD, font=(FONT, 13, "bold")).pack(anchor="w", padx=22, pady=(18, 2))
+        msg = tk.Label(d, text=reason, fg=MUTED, bg=CARD, font=(FONT, 10), wraplength=w - 44, justify="left")
+        msg.pack(anchor="w", padx=22)
+        link = tk.Label(d, text="Get a key at platform.claude.com/keys/api-keys", fg=BLUE, bg=CARD,
+                        font=(FONT, 9, "underline"), cursor="hand2")
+        link.pack(anchor="w", padx=22)
+        link.bind("<Button-1>", lambda e: __import__("webbrowser").open("https://platform.claude.com/keys/api-keys"))
+        row = tk.Frame(d, bg=CARD); row.pack(fill="x", padx=22, pady=14)
+        e = tk.Entry(row, show="•", bg=FIELD, fg=FG, insertbackground=FG, bd=0, font=(FONT, 11))
+        e.pack(side="left", fill="x", expand=True, ipady=7, padx=(0, 8))
+
+        def save(*_):
+            key = e.get().strip()
+            if not key:
+                return
+            msg.config(text="Checking the key…", fg=MUTED)
+            def work():
+                err = keys.check(key)
+                def done():
+                    if err:
+                        msg.config(text=err, fg=RED)
+                        return
+                    keys.save(key)
+                    if self.agent:
+                        self.agent.client = None          # rebuilt with the new key on next use
+                    d.destroy()
+                    self.log("system", "API key saved. Type what you want done.")
+                    self.focus()
+                self._call(done)
+            threading.Thread(target=work, daemon=True).start()
+
+        b = tk.Label(row, text="Save", bg=BLUE, fg="white", font=(FONT, 10, "bold"), padx=16, pady=6, cursor="hand2")
+        b.bind("<Button-1>", save); b.pack(side="left")
+        q = tk.Label(row, text="Quit", bg=FIELD, fg=MUTED, font=(FONT, 10), padx=12, pady=6, cursor="hand2")
+        q.bind("<Button-1>", lambda ev: self.quit()); q.pack(side="left", padx=(6, 0))
+        e.bind("<Return>", save)
+        _round(d, w, h, 24)
+        d.focus_force(); e.focus_set()
 
     # ================================================================ confirm countdown
     def _confirm(self, text, seconds, done):

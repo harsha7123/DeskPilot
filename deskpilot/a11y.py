@@ -1,0 +1,121 @@
+"""Windows UI Automation (the accessibility tree) for precise clicks and typing.
+
+Claude calls `ui_elements` to get a short numbered list of the controls in the active window
+(buttons, fields, links, menu items...) with their real positions, then `click_element` /
+`type_into` by number. That's more accurate than guessing pixels from a screenshot, and
+`type_into` can set a field's text directly without keystrokes.
+"""
+import ctypes
+import os
+import time
+
+import uiautomation as auto
+
+_u32 = ctypes.windll.user32
+_GW_HWNDNEXT, _GWL_EXSTYLE, _WS_EX_TOOLWINDOW = 2, -20, 0x80
+
+
+def target_window() -> int:
+    """The app window the user sees: the foreground window, skipping DeskPilot's own windows."""
+    me = os.getpid()
+    h = _u32.GetForegroundWindow()
+    while h:
+        pid = ctypes.c_ulong()
+        _u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        visible = _u32.IsWindowVisible(h) and not _u32.IsIconic(h)
+        tool = _u32.GetWindowLongW(h, _GWL_EXSTYLE) & _WS_EX_TOOLWINDOW
+        if pid.value != me and visible and not tool and _u32.GetWindowTextLengthW(h) > 0:
+            return h
+        h = _u32.GetWindow(h, _GW_HWNDNEXT)
+    return 0
+
+INTERACTIVE = {
+    "ButtonControl", "EditControl", "HyperlinkControl", "MenuItemControl", "ListItemControl",
+    "TabItemControl", "CheckBoxControl", "RadioButtonControl", "ComboBoxControl", "TreeItemControl",
+    "SplitButtonControl", "MenuBarControl", "DataItemControl", "DocumentControl", "SpinnerControl",
+    "SliderControl", "HeaderItemControl",
+}
+SHORT = {"ButtonControl": "button", "EditControl": "field", "HyperlinkControl": "link",
+         "MenuItemControl": "menuitem", "ListItemControl": "item", "TabItemControl": "tab",
+         "CheckBoxControl": "checkbox", "RadioButtonControl": "radio", "ComboBoxControl": "dropdown",
+         "TreeItemControl": "treeitem", "SplitButtonControl": "button", "MenuBarControl": "menubar",
+         "DataItemControl": "cell", "DocumentControl": "document", "SpinnerControl": "spinner",
+         "SliderControl": "slider", "HeaderItemControl": "header"}
+
+
+class Accessibility:
+    def __init__(self, screen, max_items: int = 70, budget_s: float = 1.5):
+        self.screen = screen
+        self.max_items = max_items
+        self.budget_s = budget_s
+        self._found: dict[int, auto.Control] = {}
+
+    def list(self, contains: str = "") -> str:
+        """Compact list of interactive controls in the foreground window, one per line:
+        `id kind "name" @x,y` (screenshot coordinates)."""
+        with auto.UIAutomationInitializerInThread(debug=False):
+            hwnd = target_window()
+            if not hwnd:
+                return "No active window."
+            top = auto.ControlFromHandle(hwnd)
+            needle = contains.lower().strip()
+            m = self.screen.mon
+            lines, found, t0 = [], {}, time.monotonic()
+            for ctrl, _depth in auto.WalkControl(top, maxDepth=25):
+                if time.monotonic() - t0 > self.budget_s or len(found) >= self.max_items:
+                    lines.append("(list truncated; pass `contains` to narrow it)")
+                    break
+                kind = ctrl.ControlTypeName
+                if kind not in INTERACTIVE:
+                    continue
+                try:
+                    if ctrl.IsOffscreen or not ctrl.IsEnabled:
+                        continue
+                    r = ctrl.BoundingRectangle
+                except Exception:
+                    continue
+                if r.width() <= 2 or r.height() <= 2:
+                    continue
+                name = (ctrl.Name or "").strip().replace("\n", " ")
+                if kind == "EditControl" and not name:
+                    name = (ctrl.AutomationId or "text field")
+                if not name and kind not in ("EditControl", "DocumentControl"):
+                    continue
+                if needle and needle not in name.lower():
+                    continue
+                cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+                if not (m["left"] <= cx < m["left"] + m["width"] and m["top"] <= cy < m["top"] + m["height"]):
+                    continue
+                i = len(found) + 1
+                found[i] = ctrl
+                sx, sy = self.screen.to_scaled(cx, cy)
+                lines.append(f'{i} {SHORT.get(kind, kind)} "{name[:60]}" @{sx},{sy}')
+            self._found = found
+            title = (top.Name or "").strip()[:80]
+            head = f'Window: "{title}" — {len(found)} controls (ids valid until the next ui_elements call)'
+            return "\n".join([head] + lines) if found else head + "\nNo labelled controls found; use the screenshot."
+
+    def _get(self, i) -> auto.Control:
+        ctrl = self._found.get(int(i))
+        if ctrl is None:
+            raise ValueError(f"no element {i}; call ui_elements again")
+        return ctrl
+
+    def center(self, i) -> tuple[int, int]:
+        with auto.UIAutomationInitializerInThread(debug=False):
+            r = self._get(i).BoundingRectangle
+            return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+    def set_text(self, i, text: str) -> bool:
+        """Set a field's value directly via the Value pattern. Returns False if unsupported."""
+        with auto.UIAutomationInitializerInThread(debug=False):
+            ctrl = self._get(i)
+            try:
+                vp = ctrl.GetValuePattern()
+                if vp and not vp.IsReadOnly:
+                    ctrl.SetFocus()
+                    vp.SetValue(text)
+                    return True
+            except Exception:
+                pass
+            return False

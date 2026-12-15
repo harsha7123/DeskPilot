@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskpilot"
+version = "0.3.0"
+description = "Claude operates your Windows desktop while you watch: voice/text requests, starts before you finish asking."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=1.11.0",
+    "pyautogui>=0.9.54",
+    "mss>=9.0",
+    "pynput>=1.8",
+    "pillow>=10.0",
+    "uiautomation>=2.0.20",
+]
+
+[project.scripts]
+deskpilot = "deskpilot.__main__:main"
+
+[tool.setuptools]
+packages = ["deskpilot"]

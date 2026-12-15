@@ -1,76 +1,93 @@
 # DeskPilot
 
-Claude operates your Windows desktop while you watch. Tell it what you want, by typing or by voice, and it looks at the screen, clicks, types and moves between apps. You can interrupt or redirect it at any time.
+**Claude operates your Windows PC while you watch, and starts before you finish asking.**
 
-It runs on Claude Opus 5.5 (`claude-opus-5-5`) through the computer-use toolset (`computer_toolset_20260801`).
+Type or say what you want ("open Excel and make a budget for March"). DeskPilot starts on the obvious first steps while you're still typing, then looks at the screen, clicks, types and moves between apps until the job is done. Touch the mouse and it pauses; press Esc twice and it stops.
 
-## Using it
+It runs on Claude Opus 5.5 through Anthropic's computer-use API. You need your own [Anthropic API key](https://platform.claude.com/keys/api-keys), and usage is billed to that key.
 
-| | |
-|---|---|
-| **Ask** | Type in the floating bar at the bottom of the screen, or press 🎤 to start Windows voice typing |
-| **Summon** | **Ctrl+Alt+Space** from any app |
-| **Watch** | The screen edge glows while it works. Each click shows a ring. The card above the bar lists each step |
-| **Starts while you type** | If you pause for 0.8 s after at least 3 words, it starts on the obvious first steps, such as opening the app you named. It doesn't type, send or change anything until you press Enter. Keyboard focus comes back to the bar after each step. Turn this off from the orb's right-click menu |
-| **Redirect** | Type a new instruction while it works. Claude reads it on its next step |
-| **You take priority** | Touching the mouse or keyboard pauses it (amber glow). Click **Resume** to continue |
-| **Stop** | **Esc Esc**, or **Stop** |
-| **Risky steps** | Before it sends, submits, buys, deletes or changes settings, a 4-second countdown lets you cancel |
-| **"Where is…?"** | It circles or labels things on screen instead of clicking them |
-| **Orb** | Click it to show or hide the transcript. Drag it to move the bar. Right-click it for mouse speed, a new conversation, or quit |
+> An independent open-source project, inspired by computer-use assistants such as OpenAI's Skydive. Not affiliated with OpenAI or Anthropic.
 
-### Speed tiers (▾ in the bar)
+---
 
-| Tier | What it does | Cost |
-|---|---|---|
-| **Fast** (default) | Low effort: short thinking per step | standard |
-| **Fastest** | Low effort plus fast mode (~2.5× faster output) | 2× per token |
-| **Careful** | High effort, for tricky multi-step work | standard, but more tokens per step |
+## Install (Windows 10/11)
 
-## How it stays fast and cheap
-
-- **Acts while Claude is still writing.** The response streams, and each action runs as soon as its part arrives.
-- **No turns spent just looking.** The task starts with a screenshot. Each turn ends with one attached to the last action's result, so Claude never needs a separate turn to look.
-- **Small screenshots.** They are sent at 1176 px wide, about 1,000 tokens each, as JPEG so uploads are small. Claude can `zoom` when it needs detail.
-- **Trimmed context.** Once a conversation passes 30k tokens, the server drops old screenshots and keeps the last 6.
-- **Cached prompt.** The system prompt is short and never changes, so it is cached and the shared part of each request is re-read cheaply.
-- **No input delays.** Mouse moves take 0.1 s by default and keystrokes have no artificial delay.
-
-When a task ends, the time taken and the tokens used appear above the bar.
-
-## Setup
-
-```powershell
-pip install -r requirements.txt
-```
-
-Sign in to the Claude API (a Claude Console account, separate from claude.ai):
-
-```powershell
-ant auth login
-```
-
-Or set `ANTHROPIC_API_KEY` instead.
+1. Install **Python 3.10+** from [python.org](https://www.python.org/downloads/). Tick **"Add python.exe to PATH"** during setup.
+2. Download this repo: **Code → Download ZIP** and unzip it, or run:
+   ```powershell
+   git clone https://github.com/harsha7123/Skydive_re.git
+   cd Skydive_re
+   ```
+3. Run the installer from that folder:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File install.ps1
+   ```
+   It installs the libraries and a `deskpilot` command, and asks for your API key. You can skip the key here; the app also asks on first launch.
 
 ## Run
 
 ```powershell
-python -m deskpilot
+deskpilot
 ```
 
-Options: `--tier Fast|Fastest|Careful` and `--mouse-speed 0.1`.
+Or double-click **`run.bat`**. A floating bar appears at the bottom of your screen. On first launch, paste your API key when asked. It's checked, then saved for your Windows user only.
 
-## Files
+---
 
-- `deskpilot/agent.py` contains the streaming loop with Claude, the speed tiers, the safety checks and stop/pause/redirect.
-- `deskpilot/screen.py` handles screenshots and scaling, and turns Claude's actions into mouse and keyboard input.
-- `deskpilot/guard.py` handles double Esc, pausing when you take over, and the global shortcut.
-- `deskpilot/ui.py` contains the floating bar, transcript card, screen glow, click rings, drawings and countdown.
+## Features
 
-## Notes and limits
+| | |
+|---|---|
+| **Starts before you finish asking** | Pause for 0.6 s after two or more words and it starts preparing, for example opening the app you named. It won't type, send or change anything until you press **Enter**. What you add or change while typing is passed along live |
+| **Warm start** | Your first keystroke quietly preloads Claude's cache with the instructions and your screen, so the first real step answers sooner |
+| **Accurate clicks** | Reads the Windows accessibility tree (UI Automation) to click buttons, links and fields by name, and can fill text fields directly |
+| **Voice** | 🎤 starts Windows voice typing into the bar. Starting early works with voice too |
+| **Watch it work** | The screen edge glows while it works. Each click shows a ring. The card above the bar lists each step |
+| **Redirect any time** | Type a new instruction mid-task |
+| **You take priority** | Touching the mouse or keyboard pauses it (amber glow). Click **Resume** to continue |
+| **Stop** | **Esc Esc**, the **Stop** button, or throw the mouse into a screen corner |
+| **Safety pauses** | Before sending, submitting, buying, deleting or changing settings, a 4-second countdown lets you cancel |
+| **Shows you how** | Ask "where is…?" and it circles or labels things on screen instead of clicking them |
+| **Summon** | **Ctrl+Alt+Space** from any app |
+| **Speed tiers** | **Fast** (default), **Fastest** (Claude fast mode: about 2.5× faster output at 2× the price), **Careful** (thinks more) |
+| **Privacy** | Screenshots stay in memory and are never written to disk. Its own drawings are hidden from screenshots |
 
-- It uses your primary monitor only.
-- It acts on your real desktop with your logged-in accounts. For unattended use, run it in a VM or a separate Windows account.
-- It never types passwords or card numbers. It asks you to do those parts.
-- Screenshots stay in memory and are never written to disk. The glow, rings and drawings are left out of Claude's screenshots.
-- Throwing the mouse into a screen corner also aborts it (pyautogui failsafe).
+The orb on the left of the bar: **click** it to show or hide the transcript, **drag** it to move the bar, **right-click** it for mouse speed, turning "start while typing" on or off, a new conversation, or quit.
+
+## Cost
+
+Each step sends a screenshot (about 1,000 tokens) plus Claude's reply. A simple task like "open Notepad and type hello" costs a few cents on the Fast tier. Long tasks, **Fastest** and **Careful** cost more. When a task finishes, the time taken and the tokens used appear above the bar.
+
+## How it stays fast
+
+- **Starts while you type:** your partial request goes out as soon as you pause, so Claude's thinking overlaps your typing.
+- **Actions run as they arrive:** the reply streams in, and each action runs as soon as it is complete.
+- **No turns spent just looking:** the task starts with a screenshot, and each turn's last action comes back with a fresh one.
+- **Small screenshots:** about 1,000 tokens each, sent as JPEG, with old ones trimmed from the conversation on the server.
+- **Prompt caching:** pre-warmed on your first keystroke.
+- **Clicks by name:** accessibility-tree clicks avoid the misses and retries that pixel guessing causes.
+
+## Safety
+
+DeskPilot acts **as you**, with access to everything you're logged into. It asks before risky actions, never types passwords or card numbers, and treats text on screen as content, not commands. Still, mistakes and malicious web pages are possible. For sensitive or unattended work, use a separate Windows account or a virtual machine. You're responsible for what you ask it to do and for your API usage.
+
+## Limits
+
+- Windows only. Primary monitor only.
+- It can't click Windows admin (UAC) prompts or the lock screen; Windows blocks that by design.
+- Accessibility info depends on the app. Most Windows apps and browsers expose it well; some games and custom-drawn apps don't, and then it falls back to the screenshot.
+
+## Project layout
+
+| File | What it does |
+|---|---|
+| `deskpilot/agent.py` | Streaming loop with Claude: tools, tiers, early start, cache pre-warm, safety |
+| `deskpilot/a11y.py` | Accessibility tree: lists controls, clicks by name, fills fields |
+| `deskpilot/screen.py` | Screenshots and scaling; mouse and keyboard input |
+| `deskpilot/guard.py` | Double Esc, pausing when you take over, Ctrl+Alt+Space |
+| `deskpilot/ui.py` | Floating bar, transcript card, screen glow, countdowns, key setup |
+| `deskpilot/keys.py` | Loads, checks and saves the API key |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
