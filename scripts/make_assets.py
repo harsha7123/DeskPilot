@@ -2,7 +2,7 @@
 
     python scripts/make_assets.py
 
-The hero, bar and confirmation images are real captures of DeskPilot's UI, shown over a mock
+The hero, bar and confirmation images and the demo GIF are real captures of DeskPilot's UI, shown over a mock
 desktop this script draws full-screen first, so nothing from your own screen is captured.
 The logo, states and modes images are drawn with Pillow. Clicks and typing: none.
 """
@@ -113,7 +113,11 @@ def modes():
 
 
 # ------------------------------------------------------------------ mock desktop
-def mock_desktop(w, h):
+NOTE = ["Hi Sam,", "", "Thank you so much for helping with the move on Saturday.",
+        "I couldn't have done it without you, and the pizza is on me next time.", "", "See you soon,", "Alex"]
+
+
+def mock_desktop(w, h, body=None, title="Thank you.txt  —  Notepad", caret=False):
     """A calm wallpaper with a Notepad-style window, all drawn here."""
     im = Image.new("RGB", (w, h), (200, 206, 214))
     dr = ImageDraw.Draw(im)
@@ -129,7 +133,7 @@ def mock_desktop(w, h):
     dr = ImageDraw.Draw(im)
     dr.rounded_rectangle(win, radius=12, fill=(255, 255, 255), outline=(214, 214, 220))
     x0, y0, x1 = win[0], win[1], win[2]
-    dr.text((x0 + 22, y0 + 24), "Thank you.txt  —  Notepad", font=font(18), fill=INK, anchor="lm")
+    dr.text((x0 + 22, y0 + 24), title, font=font(18), fill=INK, anchor="lm")
     cy, bx = y0 + 24, x1 - 120                               # minimise, maximise, close
     dr.line((bx - 7, cy, bx + 7, cy), fill=INK2, width=1)
     dr.rectangle((bx + 39, cy - 7, bx + 53, cy + 7), outline=INK2, width=1)
@@ -140,10 +144,13 @@ def mock_desktop(w, h):
     dr.rounded_rectangle(save, radius=7, fill=(243, 243, 245), outline=(214, 214, 220))
     dr.text(((save[0] + save[2]) / 2, (save[1] + save[3]) / 2), "Save", font=font(16), fill=INK, anchor="mm")
     dr.line((x0, y0 + 96, x1, y0 + 96), fill=(229, 229, 234), width=1)
-    body = ["Hi Sam,", "", "Thank you so much for helping with the move on Saturday.",
-            "I couldn't have done it without you, and the pizza is on me next time.", "", "See you soon,", "Alex"]
+    body = NOTE if body is None else body
     for i, line in enumerate(body):
         dr.text((x0 + 34, y0 + 140 + i * 34), line, font=font(21), fill=INK, anchor="lm")
+    if caret:
+        i = max(0, len(body) - 1)
+        cx = x0 + 34 + (dr.textlength(body[-1], font=font(21)) if body else 0) + 2
+        dr.line((cx, y0 + 140 + i * 34 - 13, cx, y0 + 140 + i * 34 + 13), fill=INK, width=2)
     return im, ((save[0] + save[2]) // 2, (save[1] + save[3]) // 2)
 
 
@@ -256,7 +263,100 @@ def ui_shots():
     ui.clear_log(); ui.idle("")
     confirm_shot("Send the email to Sam", "deskpilot-confirm.png")
     confirm_shot('Click "Place your order"', "deskpilot-safety.png")   # the local check (Agent._gate_click)
+    demo_gif(ui, cv, m, settle, panel_box={"left": cx - 640, "top": top, "width": 1280, "height": bottom - top})
     ui.root.destroy()
+
+
+def demo_gif(ui, cv, m, settle, panel_box, width=760):
+    """assets/deskpilot-demo.gif: the real UI, stepped through one task over the drawn desktop.
+    Scripted (no model call, no real input): each step shows what the app displays at that point."""
+    import mss
+    frames = []
+    sc = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
+    photos = []
+
+    def desk(**kw):
+        im, save_xy = mock_desktop(m["width"], m["height"], **kw)
+        ph = ImageTk.PhotoImage(im, master=ui.root)
+        photos.append(ph)
+        cv.delete("all")                                   # the back window holds only the desktop
+        cv.create_image(0, 0, anchor="nw", image=ph)
+        return save_xy
+
+    def snap(ms, t=0.15):
+        settle(t)
+        g = sc.grab(panel_box)
+        im = Image.frombytes("RGB", g.size, g.rgb)
+        im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+        frames.append((im, ms))
+
+    def ring(xy, label):
+        c = ui.canvas
+        x, y = xy[0] - m["left"], xy[1] - m["top"]
+        c.create_oval(x - 16, y - 16, x + 16, y + 16, outline="#0a84ff", width=3, tags="demo")
+        c.create_oval(x - 4, y - 4, x + 4, y + 4, fill="#0a84ff", outline="white", width=2, tags="demo")
+        ui._pill(x + 18, y + 14, label, tag="demo", size=10)
+
+    def unring():
+        ui.canvas.delete("demo")
+
+    win_x0, win_y0 = m["left"] + m["width"] // 2 - 520, m["top"] + 110
+
+    ui.clear_log(); ui._set_state("idle", ""); ui._show_card(False)
+    ui.entry.delete(0, "end"); ui._ph = False
+    desk(body=[], title="Untitled  —  Notepad", caret=True)
+    snap(900, 0.6)
+
+    request = "Write a thank-you note to Sam in Notepad and save it"
+    words = request.split(" ")
+    for i in range(1, len(words) + 1):                       # typing in the bar, a word at a time
+        ui.entry.delete(0, "end"); ui.entry.insert(0, " ".join(words[:i])); ui.entry.xview("end")
+        snap(140 if i < len(words) else 700, 0.05)
+
+    ui.entry.delete(0, "end")                                # Enter
+    ui.log("you", request)
+    ui.log("model", "◆ Auto: Opus 5.5  ·  writing for you")
+    ui.working(); settle(0.2)
+    ui.note_var.set("Opus 5.5  ·  starting")
+    snap(1100)
+
+    body_xy = (win_x0 + 300, win_y0 + 180)
+    ui.log("action", "  click element 4  ·  Text editor")
+    ring(body_xy, "Text editor")
+    ui.note_var.set("Clicking the page")
+    snap(900)
+    unring()
+
+    ui.log("action", '  type "Hi Sam, Thank you so much for helping…"')
+    ui.note_var.set("Writing the note")
+    for n in range(1, len(NOTE) + 1):                        # the note appears line by line
+        lines = NOTE[:n]
+        if lines[-1] == "" and n < len(NOTE):
+            continue
+        desk(body=lines, title="*Untitled  —  Notepad", caret=True)
+        snap(380, 0.05)
+
+    save_xy = desk(body=NOTE, title="*Untitled  —  Notepad")
+    ui.log("claude", "Wrote the note. Saving it now.")
+    ui.log("action", "  click element 9  ·  Save")
+    ui.log("action", '  type "Thank you.txt"  ·  key Return')
+    ring(save_xy, "Save")
+    ui.note_var.set("Saving as Thank you.txt")
+    snap(1100)
+    unring()
+
+    desk(body=NOTE, title="Thank you.txt  —  Notepad")
+    ui.log("claude", "Saved the note as Thank you.txt.")
+    ui._set_state("done", "Opus 5.5  ·  done")
+    snap(3200)
+
+    sc.close()
+    pal = frames[0][0].quantize(colors=160, method=Image.Quantize.MEDIANCUT)
+    imgs = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f, _ in frames]
+    path = os.path.join(OUT, "deskpilot-demo.gif")
+    imgs[0].save(path, save_all=True, append_images=imgs[1:], duration=[d for _, d in frames],
+                 loop=0, optimize=True, disposal=1)
+    print("demo gif:", len(frames), "frames,", round(os.path.getsize(path) / 1024), "KB")
 
 
 if __name__ == "__main__":

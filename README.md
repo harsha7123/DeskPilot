@@ -16,7 +16,8 @@
 <p align="center"><b>Claude operates your Windows PC while you watch, and starts before you finish asking.</b></p>
 
 <p align="center">
-  <img src="assets/deskpilot-hero.png" alt="DeskPilot at work: the glass bar at the bottom of the screen, the transcript card above it listing the request and steps, and a blue marker on Notepad's Save button that it is about to click." width="820">
+  <img src="assets/deskpilot-demo.gif" alt="Demo: the request &quot;Write a thank-you note to Sam in Notepad and save it&quot; is typed into the DeskPilot bar. Auto picks Opus 5.5 for writing. DeskPilot clicks into an empty Notepad, the note appears line by line, it clicks Save, and the window title changes to Thank you.txt while the bar shows done." width="760">
+  <br><sub>A scripted walk-through of the real DeskPilot interface (made by <code>scripts/make_assets.py</code>), not a recording of a live run.</sub>
 </p>
 
 Type or say what you want ("write a thank-you note to Sam in Notepad and save it"). DeskPilot starts on the obvious first steps while you are still typing, then looks at the screen, clicks, types and moves between apps until the job is done. Simple requests like "scroll down" or "next tab" run instantly with no model at all. Touch the mouse and it pauses; press **Esc twice** and it stops.
