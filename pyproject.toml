@@ -19,6 +19,9 @@ dependencies = [
     "comtypes>=1.2",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
 [project.scripts]
 deskpilot = "deskpilot.__main__:main"
 

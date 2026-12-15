@@ -1,0 +1,73 @@
+# How DeskPilot works
+
+DeskPilot is one Python process with three threads that matter: the **UI thread** (Tk), the **agent thread** (talks to Claude and acts), and the **input listener** (pynput, watches for Esc Esc and for you taking over).
+
+```mermaid
+flowchart LR
+    subgraph You
+      T[Typing or voice<br/>in the bar]
+      U[Mouse / keyboard]
+    end
+    T -->|pause 0.6 s| D[Early start<br/>partial request]
+    T -->|Enter| R{Instant<br/>command?}
+    R -->|yes| I[Instant runner<br/>~1 ms, no model]
+    R -->|no| L
+    D --> L[Agent loop]
+    L -->|streamed request| C[(Claude Opus 5.5<br/>computer-use toolset)]
+    C -->|each tool block<br/>as soon as it is complete| G[Mode + safety gate<br/>Drive / Dry-run / Guide,<br/>confirmations]
+    G --> X[Executor<br/>accessibility first,<br/>pixels as fallback]
+    X --> P[Your PC]
+    P -->|fresh screenshot<br/>attached to the result| L
+    U -.->|pause| L
+    U -.->|Esc Esc: stop| L
+    I --> P
+```
+
+## One task, step by step
+
+1. **First keystroke.** `Agent.prewarm()` takes a screenshot and sends a `max_tokens: 0` request with the exact tools, system prompt and screenshot the real request will use. Claude's cache is warm before you finish typing.
+2. **You pause.** After 0.6 s and at least two words, `Agent.draft()` starts the task with a note that you are still typing, so Claude does only safe preparation (opening the app you named). Later typing goes in as notes.
+3. **Enter.** `instant.match()` checks for a simple command first ("scroll down", "next tab", "open notepad"...). A match runs locally and the model is never called. Anything else goes to Claude, or, if a draft is running, finishes it.
+4. **Streaming.** `Agent._turn()` streams the response. Each `tool_use` block runs the moment its `content_block_stop` arrives, so the first click happens while Claude is still writing the second.
+5. **Acting.** `click_element` and `type_into` use the Windows accessibility tree (`a11y.py`). The element is re-read just before acting and the action is refused if it moved or changed. Computer-use actions (click, type, key, scroll, drag) go through `screen.py`. In Dry-run they are shown and not performed; in Guide they are refused.
+6. **Seeing.** The last acting result of each batch carries a fresh screenshot, so Claude never spends a turn just looking. Screenshots are JPEG, at most 1176 px on the long edge (about 1,000 tokens), and old ones are cleared server-side by context editing.
+7. **Done.** Timings (time to first token, first action, model time, action time) and token use go to the local history file. The reply is shown and spoken.
+
+## Speed choices
+
+| Choice | Effect |
+|---|---|
+| Anthropic SDK loaded in the background | The bar appears in about 1 s instead of 3.5 s |
+| Cache pre-warm on the first keystroke | The first real request reads the prefix from cache |
+| Early start while typing | Claude's planning overlaps your typing |
+| Tool calls run while the reply streams | No waiting for the whole reply |
+| Auto screenshot after acting | One round trip per step instead of two |
+| Accessibility clicks | Fewer misses and retries than pixel guessing |
+| Instant commands | No model call at all for simple requests |
+| `effort: low` (Fast), `speed: fast` (Fastest) | Less thinking and faster output where it helps |
+
+## Safety layers
+
+- **Esc twice** stops everything; any physical mouse or key input pauses (the listener tells your input from DeskPilot's own by the `injected` flag).
+- **Confirmations**: Claude calls `confirm_action` before sending, buying, deleting or changing settings; Shift+Delete is caught locally too. A 4-second countdown lets you cancel.
+- **Modes**: Dry-run and Guide are enforced in the executor, not just in the prompt.
+- **Element re-check** before every accessibility action.
+- **Prompt rules**: on-screen text is treated as content, never as instructions; no passwords or card numbers.
+- **Privacy**: screenshots stay in memory; overlays are excluded from capture; history holds text only.
+
+## Files
+
+| File | Role |
+|---|---|
+| `deskpilot/__main__.py` | Command line, wiring, background SDK load |
+| `deskpilot/agent.py` | Claude loop, tools, tiers, modes, early start, pre-warm, timings |
+| `deskpilot/instant.py` | Instant commands |
+| `deskpilot/a11y.py` | UI Automation: list controls, re-check, set text |
+| `deskpilot/screen.py` | Screenshots, scaling, mouse and keyboard |
+| `deskpilot/guard.py` | Esc Esc, take-over detection, summon hotkey |
+| `deskpilot/ui.py` | Glass bar, transcript, history, overlay, dialogs |
+| `deskpilot/speech.py` | Spoken replies (Windows SAPI) |
+| `deskpilot/history.py` | Local history and timings |
+| `deskpilot/keys.py` | API key: load, check, save |
+| `deskpilot/doctor.py` | `deskpilot doctor` |
+| `tests/` | Offline tests: fake API, recorded input |

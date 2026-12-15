@@ -1,0 +1,75 @@
+"""The bar and panels build, switch state, and stay out of Claude's screenshots."""
+import ctypes
+import time
+
+import pytest
+
+from deskpilot import history
+
+
+class FakeSpeaker:
+    enabled = True
+
+
+class FakeAgent:
+    busy = drafting = False
+    mode, tier, speaker = "Drive", "Fast", FakeSpeaker()
+    def prewarm(self): pass
+    def stop(self): pass
+    def resume(self): pass
+
+
+@pytest.fixture
+def ui(screen):
+    from deskpilot.ui import UI
+    u = UI(screen)
+    u.agent = FakeAgent()
+    u.sync_from_agent()
+    yield u
+    u.root.destroy()
+
+
+def _pump(u, seconds=0.2):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        u.root.update()
+        time.sleep(0.01)
+
+
+def test_states_switch_buttons(ui):
+    ui.working(); _pump(ui)
+    assert ui.stop_btn.winfo_ismapped() and ui.go_btn.winfo_ismapped()
+    ui.paused("mouse"); _pump(ui)
+    assert ui.resume_btn.winfo_ismapped() and not ui.go_btn.winfo_ismapped()
+    assert "Paused" in ui.note_var.get()
+    ui.idle("1.0s"); _pump(ui)
+    assert ui.mode == "done" and not ui.stop_btn.winfo_ismapped()
+
+
+def test_log_shows_the_card(ui):
+    ui.log("you", "open notepad")
+    ui.log("claude", "Done.")
+    _pump(ui)
+    assert ui.card_shown
+    assert ui.logbox.get("1.0", "end").strip() == "open notepad\nDone."
+
+
+def test_mode_choice_reaches_agent(ui):
+    ui._set_mode_choice("Guide")
+    assert ui.agent.mode == "Guide" and ui.mode_btn.text == "Guide ▾"
+
+
+def test_overlay_is_hidden_from_capture(ui):
+    from deskpilot.ui import _hwnd
+    aff = ctypes.c_uint()
+    ctypes.windll.user32.GetWindowDisplayAffinity(_hwnd(ui.overlay), ctypes.byref(aff))
+    assert aff.value == 0x11
+
+
+def test_history_panel_lists_tasks(ui):
+    history.record({"text": "open calculator", "mode": "Drive", "seconds": 3.2, "first_action_s": 1.1,
+                    "tokens": {"in": 1, "cached": 2, "out": 3}, "result": "Opened it."})
+    ui.show_history(); _pump(ui)
+    panels = [w for w in ui.root.winfo_children() if w.winfo_ismapped()]
+    texts = [c.get("1.0", "end") for p in panels for c in p.winfo_children() if c.winfo_class() == "Text"]
+    assert any("open calculator" in t and "first action 1.1 s" in t for t in texts)

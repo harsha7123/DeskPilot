@@ -13,7 +13,18 @@ Speed and token choices:
 import threading
 import time
 
-import anthropic
+
+
+class _LazyAnthropic:
+    """The SDK takes ~2.5 s to import. Load it on first use (or in the background, see __main__)
+    so the bar appears at once."""
+
+    def __getattr__(self, name):
+        import anthropic as real
+        return getattr(real, name)
+
+
+anthropic = _LazyAnthropic()
 
 from . import history, instant
 from .a11y import Accessibility

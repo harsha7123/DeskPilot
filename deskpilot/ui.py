@@ -22,7 +22,7 @@ LABEL, LABEL2, LABEL3 = "#f5f5f7", "#a1a1a6", "#6e6e73"
 FILL, FILL_HI = "#2c2c2e", "#3a3a3c"
 BLUE, BLUE_HI = "#0a84ff", "#409cff"
 ORANGE, RED, GREEN = "#ff9f0a", "#ff453a", "#30d158"
-TINT = 0xD01E1C1C           # acrylic tint, AABBGGRR: #1c1c1e at ~80 %
+TINT = 0xEC1E1C1C           # acrylic tint, AABBGGRR (used by Windows versions that honour it)
 TRANSPARENT = "#010203"     # colour key of the overlay
 
 GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW = -20, 0x80000, 0x20, 0x80
@@ -54,25 +54,26 @@ def _glass(win):
     for attr, val in ((33, 2), (20, 1)):         # DWMWA_WINDOW_CORNER_PREFERENCE=ROUND, dark mode
         v = ctypes.c_int(val)
         _dwm.DwmSetWindowAttribute(h, attr, ctypes.byref(v), 4)
-    acc = _Accent(4, 2, TINT, 0)                  # ACCENT_ENABLE_ACRYLICBLURBEHIND
+    # ACCENT_ENABLE_ACRYLICBLURBEHIND with the system tint (flags 0): measured over a white window it keeps
+    # the panel dark and button colours close to true; a custom tint (flags 2) washes them out.
+    acc = _Accent(4, 0, TINT, 0)
     data = _WCAData(19, ctypes.cast(ctypes.byref(acc), ctypes.c_void_p), ctypes.sizeof(acc))
     _u32.SetWindowCompositionAttribute(h, ctypes.byref(data))
     _u32.SetWindowLongW(h, GWL_EXSTYLE, _u32.GetWindowLongW(h, GWL_EXSTYLE) | WS_EX_TOOLWINDOW)
 
 
-_CAPS: dict = {}
-
-
-def _capsule_image(w, h, fill):
-    """An anti-aliased capsule (drawn 4x and scaled down), cached per size and colour."""
+def _capsule_image(widget, w, h, fill):
+    """An anti-aliased capsule (drawn 4x and scaled down), cached per Tk instance, size and colour."""
+    root = widget._root()
+    caps = root.__dict__.setdefault("_deskpilot_caps", {})
     key = (w, h, fill)
-    if key not in _CAPS:
+    if key not in caps:
         from PIL import Image, ImageDraw, ImageTk
         s = 4
         im = Image.new("RGB", (w * s, h * s), (0, 0, 0))
         ImageDraw.Draw(im).rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=h * s // 2, fill=fill)
-        _CAPS[key] = ImageTk.PhotoImage(im.resize((w, h), Image.LANCZOS))
-    return _CAPS[key]
+        caps[key] = ImageTk.PhotoImage(im.resize((w, h), Image.LANCZOS), master=root)
+    return caps[key]
 
 
 class Capsule(tk.Canvas):
@@ -103,7 +104,7 @@ class Capsule(tk.Canvas):
         self.config(width=w)
         self.delete("all")
         if self.bg != GLASS or self._hot:
-            self.create_image(0, 0, anchor="nw", image=_capsule_image(w, self.h, self.hover if self._hot else self.bg))
+            self.create_image(0, 0, anchor="nw", image=_capsule_image(self, w, self.h, self.hover if self._hot else self.bg))
         self.create_text(w / 2, self.h / 2, text=self.text, fill=self.fg, font=f)
 
 
@@ -338,6 +339,10 @@ class UI:
     def _animate(self):
         self._phase += 0.1
         d = self.dot
+        if self.mode != "working" and getattr(self, "_drawn", None) == self.mode:
+            self.root.after(50, self._animate)       # static states: nothing to redraw
+            return
+        self._drawn = self.mode
         d.delete("all")
         cx = cy = 13
         if self.mode == "working":                       # a calm breathing ring

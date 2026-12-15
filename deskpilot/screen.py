@@ -94,7 +94,7 @@ def _clipboard_set(text: str):
 
 class Screen:
     def __init__(self, mouse_speed: float = 0.1):
-        self._sct = mss.mss()
+        self._sct = getattr(mss, "MSS", None)() if hasattr(mss, "MSS") else mss.mss()
         mon = self._sct.monitors[1]            # primary display
         self.mon = mon
         self.width, self.height = mon["width"], mon["height"]

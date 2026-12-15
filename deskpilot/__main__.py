@@ -1,5 +1,6 @@
 """Run with:  deskpilot   (or  python -m deskpilot)   [--tier Fast|Fastest|Careful]"""
 import argparse
+import threading
 
 from .screen import Screen      # imported first: sets DPI awareness
 from . import keys
@@ -42,6 +43,8 @@ def main():
     ui.sync_from_agent()
     if not have_key:
         ui.root.after(300, ui.ask_key)
+    # Load the Anthropic SDK while the user starts typing, not before the bar appears.
+    threading.Thread(target=lambda: __import__("anthropic"), daemon=True).start()
     guard.start()
     try:
         ui.run()
