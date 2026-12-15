@@ -27,13 +27,23 @@ class Guard:
         self._kb = keyboard.Listener(on_press=self._press)
         self._ms = mouse.Listener(on_move=self._move, on_click=self._click, on_scroll=self._scroll)
 
+        self._hot = None
+
+    def summon_hotkey(self, combo: str, callback):
+        """Global shortcut that works from any app, e.g. '<ctrl>+<alt>+<space>'."""
+        self._hot = keyboard.GlobalHotKeys({combo: callback})
+
     def start(self):
         self._kb.start()
         self._ms.start()
+        if self._hot:
+            self._hot.start()
 
     def stop(self):
         self._kb.stop()
         self._ms.stop()
+        if self._hot:
+            self._hot.stop()
 
     def _ours(self, args) -> bool:
         return _injected(args) or time.monotonic() < self.acting_until

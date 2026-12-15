@@ -18,9 +18,11 @@ import pyautogui
 from PIL import Image
 
 pyautogui.FAILSAFE = True   # slamming the mouse into a corner also aborts
-pyautogui.PAUSE = 0.02
+pyautogui.PAUSE = 0          # no built-in delay between actions
 
-MAX_LONG_EDGE = 1366        # docs recommend staying around 1280-1366 wide
+# 1176 = 42 x 28 px tiles, so a 16:9 screen costs 42 x 24 = ~1k image tokens per screenshot.
+# Text stays readable; Claude can zoom when it needs detail.
+MAX_LONG_EDGE = 1176
 
 # Claude uses xdotool-style key names; map them to pyautogui names.
 KEY_MAP = {
@@ -91,7 +93,7 @@ def _clipboard_set(text: str):
 
 
 class Screen:
-    def __init__(self, mouse_speed: float = 0.25):
+    def __init__(self, mouse_speed: float = 0.1):
         self._sct = mss.mss()
         mon = self._sct.monitors[1]            # primary display
         self.mon = mon
@@ -119,12 +121,13 @@ class Screen:
     @staticmethod
     def _png_block(img: Image.Image) -> dict:
         buf = io.BytesIO()
-        img.save(buf, format="PNG", optimize=True)
+        # JPEG: same token cost as PNG but far fewer bytes, so requests upload faster.
+        img.save(buf, format="JPEG", quality=72)
         data = base64.b64encode(buf.getvalue()).decode()   # kept in memory only, never written to disk
-        return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+        return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}}
 
     def screenshot(self) -> dict:
-        return self._png_block(self._grab().resize((self.sw, self.sh), Image.LANCZOS))
+        return self._png_block(self._grab().resize((self.sw, self.sh), Image.BILINEAR))
 
     def zoom(self, region) -> dict:
         x0, y0 = self.to_real(region[:2])
@@ -154,7 +157,7 @@ class Screen:
 
     def click(self, button="left", clicks=1, coordinate=None, text=None):
         self._move(coordinate)
-        self._with_mods(text, lambda: pyautogui.click(button=button, clicks=clicks, interval=0.06))
+        self._with_mods(text, lambda: pyautogui.click(button=button, clicks=clicks, interval=0.04))
 
     def drag(self, start, end, text=None):
         self._move(start)
@@ -174,7 +177,7 @@ class Screen:
     def type_text(self, text: str):
         # Clipboard paste handles any Unicode; pyautogui.write only does ASCII.
         if text.isascii() and "\n" not in text:
-            pyautogui.write(text, interval=0.005)
+            pyautogui.write(text, interval=0)
             return
         old = _clipboard_get()
         _clipboard_set(text.replace("\n", "\r\n"))

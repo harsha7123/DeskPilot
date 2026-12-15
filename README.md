@@ -1,23 +1,41 @@
 # DeskPilot
 
-Claude operates your Windows desktop while you watch. You type or say what you want, and Claude looks at the screen, clicks, types and moves between apps. You can interrupt or redirect it at any time.
+Claude operates your Windows desktop while you watch. Tell it what you want, by typing or by voice, and it looks at the screen, clicks, types and moves between apps. You can interrupt or redirect it at any time.
 
-Powered by Claude Opus 5.5 (`claude-opus-5-5`) through the computer-use toolset (`computer_toolset_20260801`).
+It runs on Claude Opus 5.5 (`claude-opus-5-5`) through the computer-use toolset (`computer_toolset_20260801`).
 
-## Features
+## Using it
 
-| Feature | How it works here |
+| | |
 |---|---|
-| Talk or type | Type in the bar, or press 🎤, which starts Windows voice typing (Win+H) in the bar |
-| Watch it work | Visible mouse movement, plus an orange ring wherever it clicks |
-| Redirect mid-task | Type a new instruction while it runs. It's passed to Claude on the next step |
-| You take priority | Touching the mouse or keyboard pauses it. Click **Resume** to continue |
-| Stop | **Stop** button, or press **Esc twice** |
-| Pause before risky steps | Before sending, submitting, buying, deleting or changing settings, a countdown lets you cancel. Shift+Delete always gets one |
-| Points things out | Ask "where is…" or "show me how…" and it circles, boxes or labels things on screen instead of doing them |
-| Adjustable mouse speed | Slider in the bar, or `--mouse-speed` |
-| Speed / quality | `--effort low` is fastest; `high` / `xhigh` think harder per step |
-| Privacy | Screenshots stay in memory and are never written to disk. The drawings are hidden from Claude's screenshots |
+| **Ask** | Type in the floating bar at the bottom of the screen, or press 🎤 to start Windows voice typing |
+| **Summon** | **Ctrl+Alt+Space** from any app |
+| **Watch** | The screen edge glows while it works. Each click shows a ring. The card above the bar lists each step |
+| **Redirect** | Type a new instruction while it works. Claude reads it on its next step |
+| **You take priority** | Touching the mouse or keyboard pauses it (amber glow). Click **Resume** to continue |
+| **Stop** | **Esc Esc**, or **Stop** |
+| **Risky steps** | Before it sends, submits, buys, deletes or changes settings, a 4-second countdown lets you cancel |
+| **"Where is…?"** | It circles or labels things on screen instead of clicking them |
+| **Orb** | Click it to show or hide the transcript. Drag it to move the bar. Right-click it for mouse speed, a new conversation, or quit |
+
+### Speed tiers (▾ in the bar)
+
+| Tier | What it does | Cost |
+|---|---|---|
+| **Fast** (default) | Low effort: short thinking per step | standard |
+| **Fastest** | Low effort plus fast mode (~2.5× faster output) | 2× per token |
+| **Careful** | High effort, for tricky multi-step work | standard, but more tokens per step |
+
+## How it stays fast and cheap
+
+- **Acts while Claude is still writing.** The response streams, and each action runs as soon as its part arrives.
+- **No turns spent just looking.** The task starts with a screenshot. Each turn ends with one attached to the last action's result, so Claude never needs a separate turn to look.
+- **Small screenshots.** They are sent at 1176 px wide, about 1,000 tokens each, as JPEG so uploads are small. Claude can `zoom` when it needs detail.
+- **Trimmed context.** Once a conversation passes 30k tokens, the server drops old screenshots and keeps the last 6.
+- **Cached prompt.** The system prompt is short and never changes, so it is cached and the shared part of each request is re-read cheaply.
+- **No input delays.** Mouse moves take 0.1 s by default and keystrokes have no artificial delay.
+
+When a task ends, the time taken and the tokens used appear above the bar.
 
 ## Setup
 
@@ -25,7 +43,7 @@ Powered by Claude Opus 5.5 (`claude-opus-5-5`) through the computer-use toolset 
 pip install -r requirements.txt
 ```
 
-Sign in to the Claude API (a Claude Console account, not claude.ai):
+Sign in to the Claude API (a Claude Console account, separate from claude.ai):
 
 ```powershell
 ant auth login
@@ -39,19 +57,19 @@ Or set `ANTHROPIC_API_KEY` instead.
 python -m deskpilot
 ```
 
-Options: `--effort low|medium|high|xhigh|max` (default `medium`), `--mouse-speed 0.25`.
+Options: `--tier Fast|Fastest|Careful` and `--mouse-speed 0.1`.
 
 ## Files
 
-- `deskpilot/agent.py` runs the loop with Claude: tools, safety checks, and stop/pause/redirect.
-- `deskpilot/screen.py` takes screenshots, scales them, and turns Claude's actions into mouse and keyboard input.
-- `deskpilot/guard.py` watches for double Esc and for you taking over the mouse or keyboard.
-- `deskpilot/ui.py` holds the command bar, the click-through overlay and the countdown dialog.
+- `deskpilot/agent.py` contains the streaming loop with Claude, the speed tiers, the safety checks and stop/pause/redirect.
+- `deskpilot/screen.py` handles screenshots and scaling, and turns Claude's actions into mouse and keyboard input.
+- `deskpilot/guard.py` handles double Esc, pausing when you take over, and the global shortcut.
+- `deskpilot/ui.py` contains the floating bar, transcript card, screen glow, click rings, drawings and countdown.
 
 ## Notes and limits
 
-- It uses the primary monitor only.
-- Each step costs API tokens, mostly for screenshots (about 1.4k tokens each at 1366×768). Old screenshots are cleared from the context automatically.
-- It acts on your real desktop with your logged-in accounts. Anthropic recommends a VM or a separate Windows account for unattended use.
+- It uses your primary monitor only.
+- It acts on your real desktop with your logged-in accounts. For unattended use, run it in a VM or a separate Windows account.
 - It never types passwords or card numbers. It asks you to do those parts.
-- Moving the mouse into a screen corner also aborts it (pyautogui failsafe).
+- Screenshots stay in memory and are never written to disk. The glow, rings and drawings are left out of Claude's screenshots.
+- Throwing the mouse into a screen corner also aborts it (pyautogui failsafe).
