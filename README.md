@@ -76,7 +76,7 @@ The whole design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Three modes.** Drive, Dry-run and Guide (below).
 - **Voice in, voice out.** 🎙 starts Windows voice typing in the bar. Replies are spoken with the built-in Windows voice, offline.
 - **Streams and acts.** Each action runs the moment Claude finishes writing it, and each step comes back with a fresh screenshot, so no turn is spent just looking.
-- **Warm start.** Your first keystroke preloads Claude's cache with the instructions and your screen.
+- **Warm start.** As soon as you've typed two words, it preloads the cache of the model your request will use (Haiku, Sonnet or Opus) with the instructions and your screen.
 - **History and timings.** Every task is logged on your PC with time to first action, total time and tokens. Click a past task to run it again.
 - **Speed settings.** **Auto** (default) picks the model per task. Or pin Opus 5.5: **Fast** (low effort), **Fastest** (fast mode: about 2.5× faster output at 2× the price), **Careful** (thinks more).
 - **You stay in charge.** Your input pauses it, Esc twice stops it, and it asks before sending, buying, deleting or changing settings.
@@ -160,7 +160,7 @@ Anything else goes to Claude.
 | **Actions run as they stream** | The first click happens while Claude is still writing the next one |
 | **No turns spent looking** | Each step's result carries a fresh screenshot |
 | **Small screenshots** | JPEG, about 1,000 tokens each; old ones are trimmed server-side |
-| **Warm cache** | Pre-warmed on your first keystroke |
+| **Warm cache** | Pre-warmed for the routed model while you type |
 | **Clicks by name** | No misses and retries from pixel guessing |
 | **No model for simple things** | Instant commands in about a millisecond |
 | **Small model for small tasks** | Auto sends quick UI tasks to Haiku 5.5, the fastest Claude model |
@@ -194,7 +194,7 @@ Mistakes and malicious web pages are still possible. For sensitive or unattended
 | Open source | Yes, MIT | No | Yes, MIT |
 | Platform | Windows 10/11 | macOS | macOS |
 | Model | Claude Haiku 5.5, Sonnet 5.5 or Opus 5.5, picked per task | OpenAI | Any (bring your own) |
-| Model switching | Automatic per task, moves up when stuck | No | Fast decision model plus planner |
+| Model switching | Automatic per task: Haiku, Sonnet or Opus, moves up when stuck | Not documented | Separate fast decision model; planner chosen by you |
 | Price | Free; you pay your API usage | ChatGPT paid plans | Free; you pay your model usage |
 
 As of December 2026.
@@ -216,6 +216,7 @@ As of December 2026.
 ## Limits
 
 - Windows only, primary monitor only.
+- Auto picks models from the wording of your request with simple rules, not by reading the screen. If a task lands on too small a model it moves up by itself; to skip that, pin Opus 5.5 with **Fast**, **Fastest** or **Careful**.
 - Live mode (always-on voice and screen) and other model providers are not included.
 
 ## Contributing
