@@ -21,8 +21,16 @@ class FakeAgent:
 
 @pytest.fixture
 def ui(screen):
+    import tkinter as tk
     from deskpilot.ui import UI
-    u = UI(screen)
+    for attempt in range(3):          # Tk occasionally fails to read init.tcl on CI runners; it works on retry
+        try:
+            u = UI(screen)
+            break
+        except tk.TclError:
+            if attempt == 2:
+                raise
+            time.sleep(0.5)
     u.agent = FakeAgent()
     u.sync_from_agent()
     yield u
