@@ -35,7 +35,7 @@ TIERS = {
 }
 
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
-SETTLE = 0.3        # seconds to let the UI redraw before the auto screenshot
+SETTLE = 0.2        # seconds to let the UI redraw before the auto screenshot
 CONFIRM_SECONDS = 4
 _NO_SHOT = {"screenshot", "zoom", "cursor_position"}
 
@@ -106,8 +106,11 @@ class Agent:
         self.client = anthropic.Anthropic()
         self.messages: list = []
         self._pending: list = []          # blocks to put in front of the next user message
-        self._notes: list[str] = []       # things the user typed mid-task
+        self._notes: list[str] = []       # things the user typed mid-task (already worded)
         self._lock = threading.Lock()
+        self._new_note = threading.Condition(self._lock)
+        self.drafting = False             # started early from a request the user is still typing
+        self._draft = ""
         self.stop_flag = threading.Event()
         self.resume_flag = threading.Event()
         self.resume_flag.set()
@@ -115,22 +118,68 @@ class Agent:
         self.usage = {"in": 0, "cached": 0, "out": 0}
 
     # ---- control from the UI / guard --------------------------------
-    def start(self, text: str):
-        if self.busy:
-            with self._lock:
-                self._notes.append(text)
-            self.ui.log("you", text)
-            self.resume()
-            return
+    def _note(self, text: str):
+        with self._new_note:
+            self._notes.append(text)
+            self._new_note.notify_all()
+
+    def _launch(self, first_message: str):
         self.busy = True
         self.stop_flag.clear()
         self.resume_flag.set()
-        threading.Thread(target=self._run, args=(text,), daemon=True).start()
+        threading.Thread(target=self._run, args=(first_message,), daemon=True).start()
+
+    def start(self, text: str):
+        """The user pressed Enter."""
+        if self.drafting:
+            self.finish_draft(text)
+            return
+        self.ui.log("you", text)
+        if self.busy:
+            self._note(f"The user adds: {text}")
+            self.resume()
+            return
+        self._launch(text)
+
+    # ---- starting before the user finishes asking ---------------------
+    def draft(self, text: str):
+        """The user paused while typing: start early, or pass along what they added."""
+        if self.busy and not self.drafting:
+            return                     # a sent request is running; Enter will redirect it
+        if not self.busy:
+            self.drafting, self._draft = True, text
+            self._launch(
+                f'[The user is still typing. Request so far: "{text}"]\n'
+                "Start on safe preparatory steps that are clearly implied already, such as opening the "
+                "app, folder or page mentioned. Don't type content, send, delete, buy or change anything "
+                "until the request is complete; more will follow.")
+            return
+        if text != self._draft:
+            if text.startswith(self._draft):
+                self._note(f'The user continues typing: "…{text[len(self._draft):]}" (so far: "{text}")')
+            else:
+                self._note(f'The user rewrote the request (still typing): "{text}"')
+            self._draft = text
+
+    def finish_draft(self, text: str):
+        self.ui.log("you", text)
+        self.drafting, self._draft = False, ""
+        self._note(f'The user finished typing. The complete request is: "{text}". Now carry it out fully. '
+                   "Keyboard focus is on the DeskPilot bar: click into the target window before typing.")
+        self.resume()
+
+    def cancel_draft(self):
+        """The user cleared what they were typing."""
+        if self.drafting:
+            self.drafting, self._draft = False, ""
+            self.stop()
 
     def stop(self):
         if self.busy:
             self.stop_flag.set()
             self.resume_flag.set()
+            with self._new_note:
+                self._new_note.notify_all()
             self.ui.status("Stopping…")
 
     def pause(self, why: str):
@@ -150,7 +199,6 @@ class Agent:
 
     # ---- loop ----------------------------------------------------------
     def _run(self, text: str):
-        self.ui.log("you", text)
         self.ui.working()
         self.guard.arm()
         t0 = time.monotonic()
@@ -169,6 +217,7 @@ class Agent:
         finally:
             self.guard.disarm()
             self.busy = False
+            self.drafting, self._draft = False, ""
             u = self.usage
             self.ui.idle(f"{time.monotonic() - t0:.0f}s · {u['in'] + u['cached']:,} in "
                          f"({u['cached']:,} cached) · {u['out']:,} out")
@@ -179,7 +228,7 @@ class Agent:
         blocks = self._pending + blocks
         self._pending = []
         for n in notes:
-            blocks.append({"type": "text", "text": f"The user adds: {n}"})
+            blocks.append({"type": "text", "text": n})
         self.messages.append({"role": "user", "content": blocks})
 
     def _loop(self, text: str, max_turns: int = 80):
@@ -195,13 +244,25 @@ class Agent:
             if resp is None:
                 return
             if not results:
-                return  # Claude finished
+                # Claude finished this part. If the user is still typing (or just sent more), wait for it.
+                if not self._wait_for_more():
+                    return
+                self._user_message([])
+                continue
             if self.stop_flag.is_set():
                 self._pending = results + [{"type": "text", "text": "The user stopped the task here."}]
                 self.ui.log("system", "Stopped.")
                 return
             self._user_message(results)
         self.ui.log("system", "Reached the step limit; stopping.")
+
+    def _wait_for_more(self, timeout: float = 45.0) -> bool:
+        with self._new_note:
+            if not self._notes and self.drafting:
+                self.ui.note("Ready — waiting for you to finish typing…")
+                self._new_note.wait_for(lambda: self._notes or not self.drafting or self.stop_flag.is_set(),
+                                        timeout=timeout)
+            return bool(self._notes) and not self.stop_flag.is_set()
 
     def _request(self, **extra):
         tier = TIERS.get(self.tier, TIERS["Fast"])
@@ -263,6 +324,12 @@ class Agent:
             return None, []
         self.messages.append({"role": "assistant", "content": resp.content})
         self._attach_screenshot(results)
+        if self.drafting and any(r.get("toolset_name") == "computer" for r in results):
+            # The user is still typing in the bar: once this batch is done, give keyboard focus
+            # back so their keys don't land in the app Claude just opened.
+            self.ui.refocus()
+            results.append({"type": "text", "text": "(Keyboard focus was returned to the DeskPilot bar "
+                                                    "because the user is still typing.)"})
         return resp, results
 
     def _attach_screenshot(self, results: list):

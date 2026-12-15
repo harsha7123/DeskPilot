@@ -11,6 +11,7 @@ It runs on Claude Opus 5.5 (`claude-opus-5-5`) through the computer-use toolset 
 | **Ask** | Type in the floating bar at the bottom of the screen, or press 🎤 to start Windows voice typing |
 | **Summon** | **Ctrl+Alt+Space** from any app |
 | **Watch** | The screen edge glows while it works. Each click shows a ring. The card above the bar lists each step |
+| **Starts while you type** | If you pause for 0.8 s after at least 3 words, it starts on the obvious first steps, such as opening the app you named. It doesn't type, send or change anything until you press Enter. Keyboard focus comes back to the bar after each step. Turn this off from the orb's right-click menu |
 | **Redirect** | Type a new instruction while it works. Claude reads it on its next step |
 | **You take priority** | Touching the mouse or keyboard pauses it (amber glow). Click **Resume** to continue |
 | **Stop** | **Esc Esc**, or **Stop** |

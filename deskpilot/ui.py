@@ -192,6 +192,10 @@ class UI:
         self.entry.bind("<FocusOut>", lambda e: self._placeholder(True))
         self._ph = True
         self._placeholder(True)
+        # Start early: when the user pauses mid-sentence, hand the partial request to the agent.
+        self.early_start = True
+        self._typed, self._typed_at, self._drafted = "", 0.0, ""
+        self.root.after(200, self._watch_typing)
 
         def chip(text, cmd, fg=FG, bg=FIELD, font=(FONT, 10)):
             b = tk.Label(p, text=text, fg=fg, bg=bg, font=font, padx=11, pady=5, cursor="hand2")
@@ -265,6 +269,8 @@ class UI:
             sp.add_command(label=("● " if abs(self.screen.mouse_speed - v) < 0.01 else "   ") + label,
                            command=lambda v=v: setattr(self.screen, "mouse_speed", v))
         m.add_cascade(label="Mouse speed", menu=sp)
+        m.add_command(label=("● " if self.early_start else "   ") + "Start while I'm still typing",
+                      command=lambda: setattr(self, "early_start", not self.early_start))
         m.add_command(label="New conversation", command=lambda: self.agent.new_chat())
         m.add_separator()
         m.add_command(label="Quit DeskPilot", command=self.quit)
@@ -296,12 +302,34 @@ class UI:
         self.pill.geometry(f"+{x}+{y}")
         self.card.geometry(f"+{x}+{y - GAP - CARD_H}")
 
+    PAUSE_TO_START = 0.8   # seconds of no typing before the partial request is sent
+    MIN_WORDS = 3
+
+    def _watch_typing(self):
+        """Polls the box (also catches Win+H voice typing, which doesn't fire key events)."""
+        import time
+        text = "" if self._ph else self.entry.get().strip()
+        now = time.monotonic()
+        if text != self._typed:
+            self._typed, self._typed_at = text, now
+        elif (self.early_start and self.agent and text and text != self._drafted
+              and now - self._typed_at >= self.PAUSE_TO_START
+              and len(text.split()) >= self.MIN_WORDS
+              and (not self.agent.busy or self.agent.drafting)):
+            self._drafted = text
+            self.agent.draft(text)
+        if not text and self._drafted and self.agent and self.agent.drafting:
+            self._drafted = ""
+            self.agent.cancel_draft()          # the user cleared the box: abandon the early start
+        self.root.after(150, self._watch_typing)
+
     def _send(self):
         if self._ph:
             return
         text = self.entry.get().strip()
         if text:
             self.entry.delete(0, "end")
+            self._typed = self._drafted = ""
             self.agent.start(text)
 
     def _dictate(self):
@@ -438,6 +466,13 @@ class UI:
 
     def idle(self, summary=""):
         self._call(self._set_mode, "idle", summary)
+
+    def refocus(self):
+        def do():
+            _u32.SetForegroundWindow(self.bar_hwnd)
+            self.focus()
+            self.entry.icursor("end")
+        self._call(do)
 
     def flash(self, real_xy):
         self._call(self._flash, real_xy)
