@@ -234,7 +234,7 @@ class Agent:
         self.level, self._turns_on_level, self._error_streak = level, 0, 0
         self._levels_used.append(level)
         label = router.LEVELS[level]["label"]
-        self.ui.log("system", f"{'↑ Switching to' if upgrade else 'Auto:'} {label}  ·  {why}")
+        self.ui.log("model", f"{'↑ Switching to' if upgrade else '◆ Auto:'} {label}  ·  {why}")
 
     def _route_task(self, text: str):
         """Auto: pick the model for a new task from its wording (local, no request)."""

@@ -258,6 +258,7 @@ class UI:
         self.logbox.tag_configure("system", foreground=LABEL2, font=self.font(10))
         self.logbox.tag_configure("error", foreground=RED)
         self.logbox.tag_configure("action", foreground=LABEL3, font=("Cascadia Mono", 9))
+        self.logbox.tag_configure("model", foreground=BLUE, font=self.font(10, "bold"))
         c.withdraw()
         self.card, self.card_shown = c, False
 
@@ -469,7 +470,9 @@ class UI:
                 meta = f"{e['at']}  ·  instant, {e.get('ms', 0)} ms, no model call"
             else:
                 tok = e.get("tokens") or {}
-                meta = (f"{e['at']}  ·  {e.get('mode', '')}  ·  {e.get('seconds', 0)} s total  ·  first action "
+                models = " → ".join(e.get("models_used") or ([e["model"]] if e.get("model") else []))
+                meta = (f"{e['at']}  ·  {e.get('mode', '')}  ·  " + (f"{models}  ·  " if models else "") +
+                        f"{e.get('seconds', 0)} s total  ·  first action "
                         f"{e.get('first_action_s') or '–'} s  ·  {tok.get('in', 0) + tok.get('cached', 0):,} in / "
                         f"{tok.get('out', 0):,} out")
             box.insert("end", meta + "\n", "meta")

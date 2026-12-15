@@ -208,7 +208,20 @@ def ui_shots():
     by = m["top"] + m["height"] - BOTTOM - BAR_H
     capture({"left": cx - BW // 2 - 24, "top": by - 24, "width": BW + 48, "height": BAR_H + 48}, "deskpilot-bar.png")
 
+    # Auto model switching: the transcript lines are the ones the agent writes (Agent._set_level)
     c.delete("shot")
+    ui.clear_log()
+    ui.log("you", "Switch to Notepad")
+    ui.log("model", "◆ Auto: Haiku 5.5  ·  quick UI task")
+    ui.log("you", "Proofread the note and rewrite it to sound warmer")
+    ui.log("model", "◆ Auto: Opus 5.5  ·  needs thinking (\"proofread\")")
+    ui.log("claude", "Rewrote the note in a warmer tone and fixed one typo.")
+    ui.working()
+    settle(0.3)
+    ui.note_var.set("Opus 5.5  ·  rewriting the note")
+    settle()
+    capture({"left": cx - 640, "top": top, "width": 1280, "height": bottom - top}, "deskpilot-auto.png")
+
     ui.clear_log(); ui.idle("")
     ui._confirm("Send the email to Sam", 600, lambda ok: None)
     settle()

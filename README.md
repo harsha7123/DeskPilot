@@ -115,6 +115,8 @@ Actions you can't undo ask first, with a countdown you can cancel:
 
 ## Auto model switching
 
+<p align="center"><img src="assets/deskpilot-auto.png" width="760" alt="DeskPilot's transcript: 'Switch to Notepad' runs on Claude Haiku 5.5 as a quick UI task, then 'Proofread the note and rewrite it to sound warmer' runs on Claude Opus 5.5"></p>
+
 Each request is sorted locally, in well under a millisecond and with no extra API call, into one of three levels:
 
 | Level | Model | Effort | For requests like | Price per million tokens (in / out) |

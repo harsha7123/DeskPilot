@@ -55,7 +55,7 @@ def test_light_request_uses_haiku(make_agent):
     assert "fallbacks" not in r, "Haiku 5.5 has no server-side fallback"
     assert r["thinking"] == {"type": "adaptive"}
     assert r["tools"][0] == {"type": "computer_toolset_20260801"}
-    assert any("Haiku 5.5" in str(c) for c in ui.calls), "the chosen model is shown"
+    assert any("Auto: Haiku 5.5" in str(c) for c in ui.calls), "the chosen model is shown"
 
 
 def test_standard_request_uses_sonnet(make_agent):
