@@ -49,6 +49,7 @@ class Accessibility:
         self.max_items = max_items
         self.budget_s = budget_s
         self._found: dict[int, auto.Control] = {}
+        self._names: dict[int, str] = {}
 
     def list(self, contains: str = "") -> str:
         """Compact list of interactive controls in the foreground window, one per line:
@@ -60,7 +61,7 @@ class Accessibility:
             top = auto.ControlFromHandle(hwnd)
             needle = contains.lower().strip()
             m = self.screen.mon
-            lines, found, t0 = [], {}, time.monotonic()
+            lines, found, names, t0 = [], {}, {}, time.monotonic()
             for ctrl, _depth in auto.WalkControl(top, maxDepth=25):
                 if time.monotonic() - t0 > self.budget_s or len(found) >= self.max_items:
                     lines.append("(list truncated; pass `contains` to narrow it)")
@@ -88,9 +89,10 @@ class Accessibility:
                     continue
                 i = len(found) + 1
                 found[i] = ctrl
+                names[i] = (ctrl.Name or "").strip()
                 sx, sy = self.screen.to_scaled(cx, cy)
                 lines.append(f'{i} {SHORT.get(kind, kind)} "{name[:60]}" @{sx},{sy}')
-            self._found = found
+            self._found, self._names = found, names
             title = (top.Name or "").strip()[:80]
             head = f'Window: "{title}" — {len(found)} controls (ids valid until the next ui_elements call)'
             return "\n".join([head] + lines) if found else head + "\nNo labelled controls found; use the screenshot."
@@ -105,6 +107,24 @@ class Accessibility:
         with auto.UIAutomationInitializerInThread(debug=False):
             r = self._get(i).BoundingRectangle
             return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+    def verify(self, i) -> tuple[int, int, str]:
+        """Re-read element i right before acting. Returns (x, y, name) in real pixels, or raises if the
+        element is gone, hidden or no longer has the name Claude saw."""
+        with auto.UIAutomationInitializerInThread(debug=False):
+            ctrl = self._get(i)
+            try:
+                r = ctrl.BoundingRectangle
+                name = (ctrl.Name or "").strip()
+                gone = ctrl.IsOffscreen or r.width() <= 2 or r.height() <= 2
+            except Exception:
+                gone, name, r = True, "", None
+            seen = self._names.get(int(i), "")
+            if gone:
+                raise ValueError(f"element {i} is no longer on screen; call ui_elements again")
+            if seen and name and name != seen:
+                raise ValueError(f'element {i} changed from "{seen}" to "{name}"; call ui_elements again')
+            return (r.left + r.right) // 2, (r.top + r.bottom) // 2, (name or seen)[:40]
 
     def set_text(self, i, text: str) -> bool:
         """Set a field's value directly via the Value pattern. Returns False if unsupported."""

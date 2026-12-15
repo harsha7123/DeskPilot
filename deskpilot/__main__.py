@@ -3,7 +3,7 @@ import argparse
 
 from .screen import Screen      # imported first: sets DPI awareness
 from . import keys
-from .agent import Agent, TIERS
+from .agent import Agent, MODES, TIERS
 from .guard import Guard
 from .ui import UI
 
@@ -12,10 +12,17 @@ HOTKEY = "<ctrl>+<alt>+<space>"
 
 def main():
     p = argparse.ArgumentParser(prog="deskpilot")
+    p.add_argument("command", nargs="?", choices=["doctor"], help="doctor: check the setup and exit")
     p.add_argument("--tier", default="Fast", choices=list(TIERS),
                    help="Fast (default), Fastest (fast mode, 2x price) or Careful (thinks more)")
+    p.add_argument("--mode", default="Drive", choices=list(MODES),
+                   help="Drive (acts), Dry-run (shows, doesn't act) or Guide (explains and points)")
     p.add_argument("--mouse-speed", type=float, default=0.1, help="seconds per mouse move (0 = instant)")
+    p.add_argument("--quiet", action="store_true", help="don't speak replies aloud")
     args = p.parse_args()
+    if args.command == "doctor":
+        from .doctor import run
+        raise SystemExit(run())
 
     have_key = keys.load()          # also finds a key saved after this terminal was opened
 
@@ -29,7 +36,10 @@ def main():
     guard = Guard(on_stop=lambda: agent.stop(), on_user_input=on_user_input)
     guard.summon_hotkey(HOTKEY, lambda: ui._call(ui.focus))
     agent = Agent(ui, guard, screen, tier=args.tier)
+    agent.mode = args.mode
+    agent.speaker.enabled = not args.quiet
     ui.agent = agent
+    ui.sync_from_agent()
     if not have_key:
         ui.root.after(300, ui.ask_key)
     guard.start()

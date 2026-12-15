@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deskpilot"
-version = "0.3.0"
+version = "0.4.0"
 description = "Claude operates your Windows desktop while you watch: voice/text requests, starts before you finish asking."
 readme = "README.md"
 license = "MIT"
@@ -16,6 +16,7 @@ dependencies = [
     "pynput>=1.8",
     "pillow>=10.0",
     "uiautomation>=2.0.20",
+    "comtypes>=1.2",
 ]
 
 [project.scripts]

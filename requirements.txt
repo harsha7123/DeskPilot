@@ -4,3 +4,4 @@ mss>=9.0
 pynput>=1.8
 pillow>=10.0
 uiautomation>=2.0.20
+comtypes>=1.2

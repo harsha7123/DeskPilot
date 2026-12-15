@@ -15,8 +15,21 @@ import time
 
 import anthropic
 
+from . import history, instant
 from .a11y import Accessibility
 from .screen import Screen
+from .speech import Speaker
+
+# Modes (from Freefall's design): Drive acts with the real mouse and keyboard; Dry-run shows where it
+# would act but posts nothing; Guide explains and points, never clicks or types.
+MODES = ("Drive", "Dry-run", "Guide")
+MODE_NOTES = {
+    "Dry-run": "[Mode: Dry-run. Your actions are only shown to the user, not performed. Plan and act as usual.]\n",
+    "Guide": "[Mode: Guide. Do not click or type. Explain in one or two sentences and point at things with "
+             "annotate (or ui_elements to find them).]\n",
+}
+_ACTING = {"left_click", "right_click", "middle_click", "double_click", "triple_click", "left_click_drag",
+           "mouse_move", "left_mouse_down", "left_mouse_up", "scroll", "type", "key", "hold_key"}
 
 WARM_SHOT_MAX_AGE = 90     # seconds a pre-warmed screenshot stays valid for the first request
 
@@ -179,6 +192,11 @@ class Agent:
         self.resume_flag.set()
         self.busy = False
         self.usage = {"in": 0, "cached": 0, "out": 0}
+        self.mode = "Drive"
+        self.instant = instant.Runner(screen)
+        self.speaker = Speaker()
+        self._clock = {}                  # per-task timings for the history log
+        self._last_reply = ""
 
     @property
     def client(self):
@@ -229,11 +247,13 @@ class Agent:
             self._notes.append(text)
             self._new_note.notify_all()
 
-    def _launch(self, first_message: str):
+    def _launch(self, first_message: str, label: str = ""):
         self.busy = True
         self.stop_flag.clear()
         self.resume_flag.set()
-        threading.Thread(target=self._run, args=(first_message,), daemon=True).start()
+        self._task_label = label or first_message
+        threading.Thread(target=self._run, args=(MODE_NOTES.get(self.mode, "") + first_message,),
+                         daemon=True).start()
 
     def start(self, text: str):
         """The user pressed Enter."""
@@ -245,13 +265,35 @@ class Agent:
             self._note(f"The user adds: {text}")
             self.resume()
             return
+        ins = instant.match(text)
+        if ins:
+            self._run_instant(ins, text)
+            return
         self._launch(text)
+
+    def _run_instant(self, ins, text: str):
+        """Simple requests run locally in ~1 ms: no model call, no tokens."""
+        t0 = time.perf_counter()
+        if self.mode != "Drive":
+            self.ui.log("system", f"⚡ {ins.label} (not performed in {self.mode} mode)")
+            return
+        try:
+            self.guard.acting_until = time.monotonic() + 1.5
+            msg = self.instant.run(ins)
+            ms = (time.perf_counter() - t0) * 1000
+            self.ui.log("system", f"⚡ {msg}  ·  {ms:.0f} ms, no model call")
+            history.record({"text": text, "instant": True, "result": msg, "ms": round(ms)})
+        except Exception as e:
+            self.ui.log("system", f"Couldn't do that instantly ({e}); asking Claude.")
+            self._launch(text)
 
     # ---- starting before the user finishes asking ---------------------
     def draft(self, text: str):
         """The user paused while typing: start early, or pass along what they added."""
         if self.busy and not self.drafting:
             return                     # a sent request is running; Enter will redirect it
+        if not self.busy and instant.match(text):
+            return                     # an instant command: it runs the moment Enter is pressed
         if not self.busy:
             self.drafting, self._draft = True, text
             self._launch(
@@ -269,6 +311,7 @@ class Agent:
 
     def finish_draft(self, text: str):
         self.ui.log("you", text)
+        self._task_label = text
         self.drafting, self._draft = False, ""
         self._note(f'The user finished typing. The complete request is: "{text}". Now carry it out fully. '
                    "Keyboard focus is on the DeskPilot bar: click into the target window before typing.")
@@ -281,6 +324,7 @@ class Agent:
             self.stop()
 
     def stop(self):
+        self.speaker.stop()
         if self.busy:
             self.stop_flag.set()
             self.resume_flag.set()
@@ -308,6 +352,10 @@ class Agent:
         self.ui.working()
         self.guard.arm()
         t0 = time.monotonic()
+        # Timings, like Freefall's clocks: time to first token, to first action, model vs. action time.
+        self._clock = {"t0": t0, "first_token": None, "first_action": None, "model": 0.0, "act": 0.0, "turns": 0}
+        self._last_reply = ""
+        error = None
         try:
             self._loop(text)
         except anthropic.AuthenticationError:
@@ -320,14 +368,22 @@ class Agent:
         except anthropic.APIConnectionError:
             self.ui.log("error", "Couldn't reach the API. Check your connection.")
         except Exception as e:  # keep the app alive whatever happens
-            self.ui.log("error", f"{type(e).__name__}: {e}")
+            error = f"{type(e).__name__}: {e}"
+            self.ui.log("error", error)
         finally:
             self.guard.disarm()
             self.busy = False
             self.drafting, self._draft = False, ""
-            u = self.usage
-            self.ui.idle(f"{time.monotonic() - t0:.0f}s · {u['in'] + u['cached']:,} in "
-                         f"({u['cached']:,} cached) · {u['out']:,} out")
+            u, c = self.usage, self._clock
+            total = time.monotonic() - t0
+            rel = lambda k: round(c[k] - t0, 2) if c.get(k) else None
+            self.ui.idle(f"{total:.1f}s · first action {rel('first_action') or '–'}s · "
+                         f"{u['in'] + u['cached']:,} in ({u['cached']:,} cached) · {u['out']:,} out")
+            history.record({"text": getattr(self, "_task_label", ""), "mode": self.mode, "tier": self.tier,
+                            "result": self._last_reply[:200], "error": error, "seconds": round(total, 2),
+                            "first_token_s": rel("first_token"), "first_action_s": rel("first_action"),
+                            "model_s": round(c["model"], 2), "actions_s": round(c["act"], 2),
+                            "turns": c["turns"], "tokens": u})
 
     def _user_message(self, blocks: list) -> None:
         with self._lock:
@@ -404,6 +460,9 @@ class Agent:
     def _turn(self):
         """One request. Runs each tool call as soon as its block is complete."""
         results, state = [], {"failed": False}
+        c = self._clock or {"first_token": None, "first_action": None, "model": 0.0, "act": 0.0, "turns": 0}
+        c["turns"] = c.get("turns", 0) + 1
+        t_req, act_before = time.monotonic(), c.get("act", 0.0)
         try:
             stream_cm = self._request()
             stream = stream_cm.__enter__()
@@ -416,17 +475,26 @@ class Agent:
                 raise
         try:
             for ev in stream:
+                if c.get("first_token") is None and ev.type == "content_block_start":
+                    c["first_token"] = time.monotonic()
                 if ev.type == "content_block_stop":
                     b = ev.content_block
                     if b.type == "tool_use":
+                        t_act = time.monotonic()
+                        if c.get("first_action") is None:
+                            c["first_action"] = t_act
                         results.append(self._run_one(b, state))
+                        c["act"] = c.get("act", 0.0) + time.monotonic() - t_act
                     elif b.type == "text" and b.text.strip():
-                        self.ui.log("claude", b.text.strip())
+                        self._last_reply = b.text.strip()
+                        self.ui.log("claude", self._last_reply)
+                        self.speaker.say(self._last_reply)
                     elif b.type == "thinking" and getattr(b, "thinking", ""):
                         self.ui.note(b.thinking.strip())
             resp = stream.get_final_message()
         finally:
             stream_cm.__exit__(None, None, None)
+        c["model"] = c.get("model", 0.0) + (time.monotonic() - t_req) - (c.get("act", 0.0) - act_before)
 
         u = resp.usage
         self.usage["in"] += u.input_tokens + (u.cache_creation_input_tokens or 0)
@@ -515,10 +583,15 @@ class Agent:
 
     def _element_action(self, name: str, a: dict) -> str:
         s = self.screen
-        x, y = self.a11y.center(a["id"])                    # real screen pixels
+        # Check the element again right before acting: refuse if it moved, vanished or was relabelled.
+        x, y, label = self.a11y.verify(a["id"])            # real screen pixels
+        if self.mode == "Guide":
+            raise RuntimeError("Guide mode: don't act. Point at it with annotate instead.")
         self.guard.acting_until = time.monotonic() + s.mouse_speed + 0.6 + len(a.get("text", "")) * 0.005
-        self.ui.flash((x, y))
+        self.ui.flash((x, y), label)
         self.ui.action(name, {"coordinate": list(s.to_scaled(x, y)), **({"text": a["text"]} if "text" in a else {})})
+        if self.mode == "Dry-run":
+            return f'Dry run: would {name.replace("_", " ")} "{label}". Shown to the user, not performed.'
         if name == "click_element":
             btn, n = {"left": ("left", 1), "double": ("left", 2), "right": ("right", 1)}[a.get("click", "left")]
             s.click_real(x, y, btn, n)
@@ -543,6 +616,13 @@ class Agent:
         if name == "wait":
             self._sleep(float(a.get("duration", 1)))
             return "OK"
+        if name in _ACTING and self.mode == "Guide":
+            raise RuntimeError("Guide mode: don't click or type. Explain and point with annotate instead.")
+        if name in _ACTING and self.mode == "Dry-run":
+            if "coordinate" in a:
+                self.ui.flash(s.to_real(a["coordinate"]), name.replace("_", " "))
+            self.ui.action(name, a)
+            return "Dry run: shown to the user, not performed."
         keys = a.get("text", "").lower() if name == "key" else ""
         if "delete" in keys and "shift" in keys:
             if not self.ui.confirm("Permanently delete the selection (Shift+Delete)", CONFIRM_SECONDS):
