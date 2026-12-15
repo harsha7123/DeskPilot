@@ -14,7 +14,7 @@ class FakeSpeaker:
 class FakeAgent:
     busy = drafting = False
     mode, tier, speaker = "Drive", "Fast", FakeSpeaker()
-    def prewarm(self): pass
+    def prewarm(self, text=''): pass
     def stop(self): pass
     def resume(self): pass
 

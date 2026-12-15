@@ -11,9 +11,11 @@ flowchart LR
     T -->|pause 0.6 s| D[Early start<br/>partial request]
     T -->|Enter| R{Instant<br/>command?}
     R -->|yes| I[Instant runner<br/>~1 ms, no model]
-    R -->|no| L
-    D --> L[Agent loop]
-    L -->|streamed request| C[(Claude Opus 5.5<br/>computer-use toolset)]
+    R -->|no| M{Router<br/>Haiku / Sonnet / Opus}
+    D --> M
+    M --> L[Agent loop]
+    L -.->|stuck: move up| M
+    L -->|streamed request| C[(Claude<br/>computer-use toolset)]
     C -->|each tool block<br/>as soon as it is complete| G[Mode + safety gate<br/>Drive / Dry-run / Guide,<br/>confirmations]
     G --> X[Executor<br/>accessibility first,<br/>pixels as fallback]
     X --> P[Your PC]
@@ -27,11 +29,12 @@ flowchart LR
 
 1. **First keystroke.** `Agent.prewarm()` takes a screenshot and sends a `max_tokens: 0` request with the exact tools, system prompt and screenshot the real request will use. Claude's cache is warm before you finish typing.
 2. **You pause.** After 0.6 s and at least two words, `Agent.draft()` starts the task with a note that you are still typing, so Claude does only safe preparation (opening the app you named). Later typing goes in as notes.
-3. **Enter.** `instant.match()` checks for a simple command first ("scroll down", "next tab", "open notepad"...). A match runs locally and the model is never called. Anything else goes to Claude, or, if a draft is running, finishes it.
-4. **Streaming.** `Agent._turn()` streams the response. Each `tool_use` block runs the moment its `content_block_stop` arrives, so the first click happens while Claude is still writing the second.
-5. **Acting.** `click_element` and `type_into` use the Windows accessibility tree (`a11y.py`). The element is re-read just before acting and the action is refused if it moved or changed. Computer-use actions (click, type, key, scroll, drag) go through `screen.py`. In Dry-run they are shown and not performed; in Guide they are refused.
-6. **Seeing.** The last acting result of each batch carries a fresh screenshot, so Claude never spends a turn just looking. Screenshots are JPEG, at most 1176 px on the long edge (about 1,000 tokens), and old ones are cleared server-side by context editing.
-7. **Done.** Timings (time to first token, first action, model time, action time) and token use go to the local history file. The reply is shown and spoken.
+3. **Model.** With the Auto speed setting, `router.route()` sorts the request into light (Haiku 5.5), standard (Sonnet 5.5) or heavy (Opus 5.5) with a few local patterns: no request, no tokens. `Agent._maybe_escalate()` moves a task up one model after two failing turns in a row or too many steps; a Haiku refusal retries the same turn on Sonnet. It never moves down mid-task, because each model has its own prompt cache. Haiku requests leave out the server-side fallback and the progress-update display, which Haiku 5.5 doesn't offer.
+4. **Enter.** `instant.match()` checks for a simple command first ("scroll down", "next tab", "open notepad"...). A match runs locally and the model is never called. Anything else goes to Claude, or, if a draft is running, finishes it.
+5. **Streaming.** `Agent._turn()` streams the response. Each `tool_use` block runs the moment its `content_block_stop` arrives, so the first click happens while Claude is still writing the second.
+6. **Acting.** `click_element` and `type_into` use the Windows accessibility tree (`a11y.py`). The element is re-read just before acting and the action is refused if it moved or changed. Computer-use actions (click, type, key, scroll, drag) go through `screen.py`. In Dry-run they are shown and not performed; in Guide they are refused.
+7. **Seeing.** The last acting result of each batch carries a fresh screenshot, so Claude never spends a turn just looking. Screenshots are JPEG, at most 1176 px on the long edge (about 1,000 tokens), and old ones are cleared server-side by context editing.
+8. **Done.** Timings (time to first token, first action, model time, action time) and token use go to the local history file. The reply is shown and spoken.
 
 ## Speed choices
 
@@ -44,6 +47,7 @@ flowchart LR
 | Auto screenshot after acting | One round trip per step instead of two |
 | Accessibility clicks | Fewer misses and retries than pixel guessing |
 | Instant commands | No model call at all for simple requests |
+| Auto model routing | Quick tasks run on Haiku 5.5, the fastest and cheapest model |
 | `effort: low` (Fast), `speed: fast` (Fastest) | Less thinking and faster output where it helps |
 
 ## Safety layers
@@ -61,6 +65,7 @@ flowchart LR
 |---|---|
 | `deskpilot/__main__.py` | Command line, wiring, background SDK load |
 | `deskpilot/agent.py` | Claude loop, tools, tiers, modes, early start, pre-warm, timings |
+| `deskpilot/router.py` | Auto model routing: Haiku, Sonnet or Opus per request |
 | `deskpilot/instant.py` | Instant commands |
 | `deskpilot/a11y.py` | UI Automation: list controls, re-check, set text |
 | `deskpilot/screen.py` | Screenshots, scaling, mouse and keyboard |

@@ -26,7 +26,7 @@ class _LazyAnthropic:
 
 anthropic = _LazyAnthropic()
 
-from . import history, instant
+from . import history, instant, router
 from .a11y import Accessibility
 from .screen import Screen
 from .speech import Speaker
@@ -44,12 +44,12 @@ _ACTING = {"left_click", "right_click", "middle_click", "double_click", "triple_
 
 WARM_SHOT_MAX_AGE = 90     # seconds a pre-warmed screenshot stays valid for the first request
 
-MODEL = "claude-opus-5-5"
-BETAS = [
-    "server-side-fallback-2026-07-01",      # fallbacks="default" if a request is refused
-    "context-management-2025-06-27",        # server clears old screenshots
-    "thinking-display-updates-2026-08-18",  # short progress notes between actions
-]
+MODEL = router.OPUS                         # the model for the pinned tiers (Fast, Fastest, Careful)
+BETA_CONTEXT = "context-management-2025-06-27"         # server clears old screenshots
+BETA_FALLBACK = "server-side-fallback-2026-07-01"      # fallbacks="default" if a request is refused
+BETA_UPDATES = "thinking-display-updates-2026-08-18"   # short progress notes between actions
+# Haiku 5.5 has no server-side fallback and no progress-update display: those are sent to Sonnet/Opus only.
+BETAS = [BETA_FALLBACK, BETA_CONTEXT, BETA_UPDATES]
 CONTEXT_EDITS = {"edits": [{
     "type": "clear_tool_uses_20250919",
     "trigger": {"type": "input_tokens", "value": 30000},
@@ -57,8 +57,10 @@ CONTEXT_EDITS = {"edits": [{
     "clear_at_least": {"type": "input_tokens", "value": 10000},  # clear in chunks so the cache survives longer
 }]}
 
-# Tiers: effort sets how much Claude thinks per step; "fast" runs the model ~2.5x faster at 2x price.
+# Tiers. Auto picks Haiku, Sonnet or Opus per request (router.py). The others pin Opus 5.5: effort sets how
+# much it thinks per step; "fast" runs it ~2.5x faster at 2x price.
 TIERS = {
+    "Auto":     {"auto": True},
     "Fast":     {"effort": "low"},
     "Fastest":  {"effort": "low", "speed": "fast"},
     "Careful":  {"effort": "high"},
@@ -182,7 +184,7 @@ def _acts(result: dict) -> bool:
 
 
 class Agent:
-    def __init__(self, ui, guard, screen: Screen, tier: str = "Fast"):
+    def __init__(self, ui, guard, screen: Screen, tier: str = "Auto"):
         self.ui = ui
         self.guard = guard
         self.screen = screen
@@ -208,6 +210,61 @@ class Agent:
         self.speaker = Speaker()
         self._clock = {}                  # per-task timings for the history log
         self._last_reply = ""
+        # Auto routing: the level (light/standard/heavy) of the current task, and why it moved up.
+        self.level = "standard"
+        self._turns_on_level = 0
+        self._error_streak = 0
+        self._levels_used: list[str] = []
+
+    # ---- which model ------------------------------------------------------
+    @property
+    def auto(self) -> bool:
+        return bool(TIERS.get(self.tier, {}).get("auto"))
+
+    def _cfg(self, level: str | None = None) -> dict:
+        """Model, effort and speed for a request (Auto: from the task's level; else Opus 5.5 pinned)."""
+        if self.auto:
+            L = router.LEVELS[level or self.level]
+            return {"model": L["model"], "effort": L["effort"], "speed": None, "label": L["label"]}
+        t = TIERS.get(self.tier, TIERS["Fast"])
+        return {"model": MODEL, "effort": t["effort"], "speed": t.get("speed"),
+                "label": "Opus 5.5" + (" (fast mode)" if t.get("speed") else "")}
+
+    def _set_level(self, level: str, why: str, upgrade: bool = False):
+        self.level, self._turns_on_level, self._error_streak = level, 0, 0
+        self._levels_used.append(level)
+        label = router.LEVELS[level]["label"]
+        self.ui.log("system", f"{'↑ Switching to' if upgrade else 'Auto:'} {label}  ·  {why}")
+
+    def _route_task(self, text: str):
+        """Auto: pick the model for a new task from its wording (local, no request)."""
+        if self.auto:
+            self._levels_used = []
+            r = router.route(text)
+            self._set_level(r.level, r.reason)
+
+    def _upgrade_for(self, text: str):
+        """More of the request arrived (finished typing, or added mid-task): move up if it needs more."""
+        if self.auto:
+            r = router.route(text)
+            if router.heavier(self.level, r.level) != self.level:
+                self._set_level(r.level, f"the full request {r.reason}", upgrade=True)
+
+    def _maybe_escalate(self, results: list):
+        """Auto: a task that keeps failing, or runs long, moves up one model. Never down mid-task."""
+        if not self.auto:
+            return
+        self._turns_on_level += 1
+        failed = any(r.get("is_error") and "the user" not in str(r.get("content", ""))
+                     for r in results if isinstance(r, dict) and r.get("type") == "tool_result")
+        self._error_streak = self._error_streak + 1 if failed else 0
+        nxt = router.up(self.level)
+        if not nxt:
+            return
+        if self._error_streak >= router.ERROR_BUDGET:
+            self._set_level(nxt, "actions kept failing", upgrade=True)
+        elif self._turns_on_level >= router.TURN_BUDGET.get(self.level, 10 ** 6):
+            self._set_level(nxt, "the task is taking more steps than expected", upgrade=True)
 
     @property
     def client(self):
@@ -220,20 +277,27 @@ class Agent:
         self._client = c
 
     # ---- cache pre-warm: called on the first keystroke -----------------
-    def prewarm(self):
+    def prewarm(self, text: str = ""):
         """Load tools + system prompt + the current screen into Claude's cache while the user types.
-        A max_tokens=0 request bills no output and returns right after prefill."""
+        A max_tokens=0 request bills no output and returns right after prefill. Caches are per model, so
+        in Auto it waits for two words and warms the model the request routes to."""
         if self.busy or self._warming or self.messages:
             return
-        if self._warm and time.monotonic() - self._warm[1] < 60:
+        level = None
+        if self.auto:
+            if len(text.split()) < 2 or instant.match(text):
+                return
+            level = router.route(text).level
+        model = self._cfg(level)["model"]
+        if self._warm and self._warm[2] == model and time.monotonic() - self._warm[1] < 60:
             return
         self._warming = True
 
         def run():
             try:
                 shot = self._cached_shot(self.screen.screenshot())
-                self._warm = (shot, time.monotonic())
-                kw = self._params()
+                self._warm = (shot, time.monotonic(), model)
+                kw = self._params(level)
                 kw.update(max_tokens=0, messages=[{"role": "user", "content": [shot, {"type": "text", "text": "…"}]}])
                 self.client.beta.messages.create(**kw)
             except Exception:
@@ -247,8 +311,9 @@ class Agent:
         return {**block, "cache_control": {"type": "ephemeral"}}
 
     def _first_shot(self) -> dict:
-        if self._warm and time.monotonic() - self._warm[1] < WARM_SHOT_MAX_AGE:
-            shot, self._warm = self._warm[0], None      # identical bytes -> cache hit
+        if (self._warm and self._warm[2] == self._cfg()["model"]
+                and time.monotonic() - self._warm[1] < WARM_SHOT_MAX_AGE):
+            shot, self._warm = self._warm[0], None      # identical bytes, same model -> cache hit
             return shot
         return self._cached_shot(self.screen.screenshot())
 
@@ -263,6 +328,7 @@ class Agent:
         self.stop_flag.clear()
         self.resume_flag.set()
         self._task_label = label or first_message
+        self._route_task(self._task_label)
         threading.Thread(target=self._run, args=(MODE_NOTES.get(self.mode, "") + first_message,),
                          daemon=True).start()
 
@@ -273,6 +339,7 @@ class Agent:
             return
         self.ui.log("you", text)
         if self.busy:
+            self._upgrade_for(f"{self._task_label} {text}")
             self._note(f"The user adds: {text}")
             self.resume()
             return
@@ -311,7 +378,7 @@ class Agent:
                 f'[The user is still typing. Request so far: "{text}"]\n'
                 "Start on safe preparatory steps that are clearly implied already, such as opening the "
                 "app, folder or page mentioned. Don't type content, send, delete, buy or change anything "
-                "until the request is complete; more will follow.")
+                "until the request is complete; more will follow.", label=text)
             return
         if text != self._draft:
             if text.startswith(self._draft):
@@ -323,6 +390,7 @@ class Agent:
     def finish_draft(self, text: str):
         self.ui.log("you", text)
         self._task_label = text
+        self._upgrade_for(text)
         self.drafting, self._draft = False, ""
         self._note(f'The user finished typing. The complete request is: "{text}". Now carry it out fully. '
                    "Keyboard focus is on the DeskPilot bar: click into the target window before typing.")
@@ -388,9 +456,12 @@ class Agent:
             u, c = self.usage, self._clock
             total = time.monotonic() - t0
             rel = lambda k: round(c[k] - t0, 2) if c.get(k) else None
-            self.ui.idle(f"{total:.1f}s · first action {rel('first_action') or '–'}s · "
+            model = self._cfg()["label"]
+            self.ui.idle(f"{model} · {total:.1f}s · first action {rel('first_action') or '–'}s · "
                          f"{u['in'] + u['cached']:,} in ({u['cached']:,} cached) · {u['out']:,} out")
             history.record({"text": getattr(self, "_task_label", ""), "mode": self.mode, "tier": self.tier,
+                            "model": model, "models_used": [router.LEVELS[x]["label"] for x in self._levels_used]
+                            if self.auto else [model],
                             "result": self._last_reply[:200], "error": error, "seconds": round(total, 2),
                             "first_token_s": rel("first_token"), "first_action_s": rel("first_action"),
                             "model_s": round(c["model"], 2), "actions_s": round(c["act"], 2),
@@ -431,6 +502,7 @@ class Agent:
                 self._pending = results + [{"type": "text", "text": "The user stopped the task here."}]
                 self.ui.log("system", "Stopped.")
                 return
+            self._maybe_escalate(results)
             self._user_message(results)
         self.ui.log("system", "Reached the step limit; stopping.")
 
@@ -448,25 +520,27 @@ class Agent:
         kw = {k: v for k, v in kw.items() if v is not None}
         return self.client.beta.messages.stream(**kw)
 
-    def _params(self) -> dict:
+    def _params(self, level: str | None = None) -> dict:
         """Request fields shared by real requests and the cache pre-warm (they must match to hit the cache)."""
-        tier = TIERS.get(self.tier, TIERS["Fast"])
+        cfg = self._cfg(level)
+        haiku = cfg["model"] == router.HAIKU
         kw = dict(
-            model=MODEL,
+            model=cfg["model"],
             max_tokens=8000,
             system=system_prompt(self.screen),
             tools=[{"type": "computer_toolset_20260801"}, *CUSTOM_TOOLS],
             messages=self.messages,
-            thinking={"type": "adaptive", "display": "updates"},
-            output_config={"effort": tier["effort"]},
+            # Haiku 5.5: no progress-update display and no server-side fallback (refusals move the task
+            # up a model instead, see _turn).
+            thinking={"type": "adaptive"} if haiku else {"type": "adaptive", "display": "updates"},
+            output_config={"effort": cfg["effort"]},
             cache_control={"type": "ephemeral"},
             context_management=CONTEXT_EDITS,
-            fallbacks="default",
-            betas=BETAS,
+            fallbacks=None if haiku else "default",
+            betas=[BETA_CONTEXT] if haiku else BETAS,
+            speed=cfg["speed"],
         )
-        if tier.get("speed"):
-            kw["speed"] = tier["speed"]
-        return kw
+        return {k: v for k, v in kw.items() if v is not None}
 
     def _turn(self):
         """One request. Runs each tool call as soon as its block is complete."""
@@ -512,6 +586,10 @@ class Agent:
         self.usage["cached"] += u.cache_read_input_tokens or 0
         self.usage["out"] += u.output_tokens
 
+        if resp.stop_reason == "refusal" and self.auto and self.level == "light":
+            # Haiku has no server-side fallback: retry the same turn one model up.
+            self._set_level("standard", "Haiku declined this step", upgrade=True)
+            return self._turn()
         if resp.stop_reason == "refusal":
             why = getattr(resp.stop_details, "explanation", None) or "the request was declined"
             self.ui.log("claude", f"I can't help with that ({why}).")

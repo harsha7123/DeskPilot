@@ -10,7 +10,7 @@
   <a href="https://github.com/harsha7123/Skydive_re/actions/workflows/ci.yml"><img src="https://github.com/harsha7123/Skydive_re/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0a84ff" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/Claude-Opus%205.5-1c1c1e" alt="Claude Opus 5.5">
+  <img src="https://img.shields.io/badge/Claude-Haiku%20%C2%B7%20Sonnet%20%C2%B7%20Opus-1c1c1e" alt="Claude Haiku, Sonnet and Opus">
 </p>
 
 <p align="center"><b>Claude operates your Windows PC while you watch, and starts before you finish asking.</b></p>
@@ -21,7 +21,7 @@
 
 Type or say what you want ("write a thank-you note to Sam in Notepad and save it"). DeskPilot starts on the obvious first steps while you are still typing, then looks at the screen, clicks, types and moves between apps until the job is done. Simple requests like "scroll down" or "next tab" run instantly with no model at all. Touch the mouse and it pauses; press **Esc twice** and it stops.
 
-It runs on **Claude Opus 5.5** through Anthropic's computer-use API, with your own [Anthropic API key](https://platform.claude.com/keys/api-keys).
+It runs on Claude through Anthropic's computer-use API, with your own [Anthropic API key](https://platform.claude.com/keys/api-keys). **Auto** picks the model per task: **Haiku 5.5** for quick clicks, **Sonnet 5.5** for everyday multi-step work, **Opus 5.5** for analysis and writing. Simple tasks cost a fraction of a cent and run faster.
 
 > An independent open-source project, inspired by computer-use assistants such as OpenAI's Skydive and by [Freefall](https://github.com/walidboulanouar/freefall). Not affiliated with OpenAI or Anthropic.
 
@@ -51,10 +51,14 @@ flowchart LR
     T[You type or talk] -->|pause 0.6 s| E[Early start]
     T -->|Enter| R{Instant<br/>command?}
     R -->|yes, ~1 ms| P
-    R -->|no| L
-    E --> L[Agent loop]
-    L -->|streamed| C[(Claude Opus 5.5)]
-    C -->|each action as soon as it is written| G[Mode and safety gate]
+    R -->|no| M{Auto: which<br/>model?}
+    E --> M
+    M -->|quick UI task| H[(Haiku 5.5)]
+    M -->|everyday task| S[(Sonnet 5.5)]
+    M -->|analysis, writing| O[(Opus 5.5)]
+    H & S & O -->|streamed| L[Agent loop]
+    L -.->|stuck: move up a model| M
+    L -->|each action as soon as it is written| G[Mode and safety gate]
     G --> X[Accessibility first,<br/>pixels as fallback]
     X --> P[Your PC]
     P -->|fresh screenshot| L
@@ -68,12 +72,13 @@ The whole design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Starts before you finish asking.** Pause for 0.6 s after two or more words and it starts preparing, for example opening the app you named. It won't type, send or change anything until you press **Enter**, and what you add while typing is passed along live.
 - **Instant commands, no model.** "scroll down", "next tab", "zoom in", "go back", "press ctrl+s", "type hello", "open notepad", "open downloads", "again" and "a little more" run in about a millisecond with no API call and no tokens.
 - **Accurate clicks.** Reads the Windows accessibility tree to click buttons, links and fields by name, and fills text fields directly. Each element is checked again just before acting; if it moved or changed, the click is refused.
+- **Auto model switching.** Each request goes to the smallest Claude model that can do it well: Haiku 5.5, Sonnet 5.5 or Opus 5.5. Routing is local and instant, and a task that gets stuck moves up a model by itself (below).
 - **Three modes.** Drive, Dry-run and Guide (below).
 - **Voice in, voice out.** 🎙 starts Windows voice typing in the bar. Replies are spoken with the built-in Windows voice, offline.
 - **Streams and acts.** Each action runs the moment Claude finishes writing it, and each step comes back with a fresh screenshot, so no turn is spent just looking.
 - **Warm start.** Your first keystroke preloads Claude's cache with the instructions and your screen.
 - **History and timings.** Every task is logged on your PC with time to first action, total time and tokens. Click a past task to run it again.
-- **Speed tiers.** **Fast** (default), **Fastest** (Claude fast mode: about 2.5× faster output at 2× the price), **Careful** (thinks more).
+- **Speed settings.** **Auto** (default) picks the model per task. Or pin Opus 5.5: **Fast** (low effort), **Fastest** (fast mode: about 2.5× faster output at 2× the price), **Careful** (thinks more).
 - **You stay in charge.** Your input pauses it, Esc twice stops it, and it asks before sending, buying, deleting or changing settings.
 
 ## The bar
@@ -108,6 +113,29 @@ Actions you can't undo ask first, with a countdown you can cancel:
   <img src="assets/deskpilot-confirm.png" alt="A confirmation panel: Allow this? Send the email to Sam, with a countdown bar and Cancel and Allow now buttons." width="460">
 </p>
 
+## Auto model switching
+
+Each request is sorted locally, in well under a millisecond and with no extra API call, into one of three levels:
+
+| Level | Model | Effort | For requests like | Price per million tokens (in / out) |
+|---|---|---|---|---|
+| Light | **Claude Haiku 5.5** | low | "switch to Chrome", "go to youtube.com", "mute the volume", "minimize everything" | $0.10 / $0.50 |
+| Standard | **Claude Sonnet 5.5** | medium | "fill in this form with my details", "open Gmail and archive the newsletters" | $2 / $10 |
+| Heavy | **Claude Opus 5.5** | medium | "analyze this spreadsheet", "write an email to my landlord", "compare these laptops", "make a budget in Excel" | $4 / $20 |
+
+Heavy is chosen for words like analyze, compare, summarize, research, explain, plan, calculate, budget, report, write a letter or email, translate, code; or for requests over 30 words. Light is for short, single-step UI requests. Everything else is Standard. Requests that are [instant commands](#instant-commands) never reach a model.
+
+**It moves up when needed, never down mid-task:**
+
+- Two turns in a row with a failed action: the next model up takes over.
+- Haiku takes more than 8 steps, or Sonnet more than 20: the next model up takes over.
+- Haiku declines a step: the same step is retried on Sonnet. Sonnet and Opus use Anthropic's server-side fallback.
+- You finish typing (or add to the request mid-task) and it now needs more: it moves up at once.
+
+The transcript shows the model and the reason ("Auto: Haiku 5.5 · quick UI task", "↑ Switching to Sonnet 5.5 · actions kept failing"), and History records the models each task used. The cache warm-up targets the routed model, since each model has its own cache.
+
+To always use Opus 5.5, choose **Fast**, **Fastest** or **Careful** in **•••** → Speed, or start with `deskpilot --tier Fast`. `deskpilot doctor` checks that your key can use all three models.
+
 ## Instant commands
 
 | Say or type | Runs |
@@ -135,6 +163,7 @@ Anything else goes to Claude.
 | **Warm cache** | Pre-warmed on your first keystroke |
 | **Clicks by name** | No misses and retries from pixel guessing |
 | **No model for simple things** | Instant commands in about a millisecond |
+| **Small model for small tasks** | Auto sends quick UI tasks to Haiku 5.5, the fastest Claude model |
 | **Quick start-up** | The bar appears in about 1 s; the SDK loads in the background |
 
 ## What leaves your computer
@@ -164,7 +193,8 @@ Mistakes and malicious web pages are still possible. For sensitive or unattended
 |---|---|---|---|
 | Open source | Yes, MIT | No | Yes, MIT |
 | Platform | Windows 10/11 | macOS | macOS |
-| Model | Claude Opus 5.5 | OpenAI | Any (bring your own) |
+| Model | Claude Haiku 5.5, Sonnet 5.5 or Opus 5.5, picked per task | OpenAI | Any (bring your own) |
+| Model switching | Automatic per task, moves up when stuck | No | Fast decision model plus planner |
 | Price | Free; you pay your API usage | ChatGPT paid plans | Free; you pay your model usage |
 
 As of December 2026.
@@ -173,7 +203,7 @@ As of December 2026.
 
 **Do I need an API key?** Yes, an Anthropic one. Get it at [platform.claude.com](https://platform.claude.com/keys/api-keys). Instant commands work without one.
 
-**What does it cost?** A simple task ("open Notepad and type hello") costs a few cents on the Fast tier. The time and tokens of each task are shown when it finishes and kept in History.
+**What does it cost?** With Auto, a quick task on Haiku 5.5 costs a fraction of a cent, an everyday task on Sonnet 5.5 a few cents, and analysis or writing on Opus 5.5 somewhat more. Instant commands are free. The model, time and tokens of each task are shown when it finishes and kept in History.
 
 **Where is my key stored?** In your Windows user environment (`HKCU\Environment`). It is sent only to Anthropic and never written to logs.
 

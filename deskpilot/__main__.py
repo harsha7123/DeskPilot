@@ -14,8 +14,9 @@ HOTKEY = "<ctrl>+<alt>+<space>"
 def main():
     p = argparse.ArgumentParser(prog="deskpilot")
     p.add_argument("command", nargs="?", choices=["doctor"], help="doctor: check the setup and exit")
-    p.add_argument("--tier", default="Fast", choices=list(TIERS),
-                   help="Fast (default), Fastest (fast mode, 2x price) or Careful (thinks more)")
+    p.add_argument("--tier", default="Auto", choices=list(TIERS),
+                   help="Auto (default: Haiku, Sonnet or Opus per task), or pin Opus 5.5: "
+                        "Fast, Fastest (fast mode, 2x price) or Careful (thinks more)")
     p.add_argument("--mode", default="Drive", choices=list(MODES),
                    help="Drive (acts), Dry-run (shows, doesn't act) or Guide (explains and points)")
     p.add_argument("--mouse-speed", type=float, default=0.1, help="seconds per mouse move (0 = instant)")

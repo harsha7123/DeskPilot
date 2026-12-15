@@ -161,7 +161,7 @@ def ui_shots():
     class Speaker: enabled = True
     class Agent:
         busy = drafting = False; mode, tier, speaker = "Drive", "Fast", Speaker()
-        def prewarm(self): pass
+        def prewarm(self, text=''): pass
         def stop(self): pass
         def resume(self): pass
 

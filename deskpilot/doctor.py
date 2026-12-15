@@ -72,5 +72,16 @@ def run() -> int:
         print(BAD + err + " Create a new key at https://platform.claude.com/keys/api-keys")
         return 1
     print(OK + "Key accepted by Anthropic; Claude Opus 5.5 is available")
+    import anthropic
+    from .router import LEVELS
+    client = anthropic.Anthropic(api_key=key)
+    for level in ("light", "standard"):
+        m = LEVELS[level]
+        try:
+            client.models.retrieve(m["model"])           # free: only looks the model up
+            print(OK + f"{m['label']} is available (used by Auto for {level} tasks)")
+        except Exception:
+            print(WARN + f"{m['label']} isn't available to this key; use a pinned speed (Fast, Fastest, "
+                         "Careful) instead of Auto:  deskpilot --tier Fast")
     print("\nAll set. Start DeskPilot with:  deskpilot")
     return 0

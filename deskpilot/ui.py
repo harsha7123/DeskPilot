@@ -32,7 +32,7 @@ _u32, _dwm = ctypes.windll.user32, ctypes.windll.dwmapi
 W, BAR_H, CARD_H, GAP, BOTTOM = 700, 56, 230, 10, 72
 MODES_INFO = {"Drive": "acts with your mouse and keyboard", "Dry-run": "shows what it would do, acts on nothing",
               "Guide": "explains and points, never clicks"}
-TIERS_INFO = {"Fast": "quick steps", "Fastest": "about 2.5× faster output, 2× price", "Careful": "thinks more"}
+TIERS_INFO = {"Auto": "picks Haiku, Sonnet or Opus for each task", "Fast": "Opus 5.5, quick steps", "Fastest": "Opus 5.5 fast mode, 2× price", "Careful": "Opus 5.5, thinks more"}
 
 
 def _hwnd(win) -> int:
@@ -117,7 +117,7 @@ def _font_family():
 
 
 class UI:
-    def __init__(self, screen, tier="Fast", tiers=("Fast", "Fastest", "Careful")):
+    def __init__(self, screen, tier="Auto", tiers=("Auto", "Fast", "Fastest", "Careful")):
         self.screen = screen
         self.agent = None
         self.tiers = tiers
@@ -496,8 +496,8 @@ class UI:
         text = "" if self._ph else self.entry.get().strip()
         now = time.monotonic()
         if text != self._typed:
-            if text and not self._typed and self.agent and not self.agent.busy:
-                self.agent.prewarm()           # first keystroke: get Claude's cache ready
+            if text and self.agent and not self.agent.busy:
+                self.agent.prewarm(text)       # get the right model's cache ready (it skips repeats)
             self._typed, self._typed_at = text, now
         elif (self.early_start and self.agent and text and text != self._drafted
               and now - self._typed_at >= self.PAUSE_TO_START
