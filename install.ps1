@@ -25,7 +25,7 @@ python -m pip install --quiet -e $PSScriptRoot
 if ($LASTEXITCODE -ne 0) { Write-Host "pip install failed." -ForegroundColor Red; exit 1 }
 
 # 3. API key (optional here: DeskPilot also asks on first launch)
-$existing = [Environment]::GetEnvironmentVariable("ANTHROPIC_API_KEY", "User")
+$existing = [Environment]::GetEnvironmentVariable("ANTHROPIC_API_KEY", "User") -or (Test-Path "$env:APPDATA\DeskPilot\key.dat")
 if ($existing) {
     Write-Host "An Anthropic API key is already saved for your Windows user."
 } else {
@@ -35,8 +35,10 @@ if ($existing) {
     $secure = Read-Host "API key" -AsSecureString
     $key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
     if ($key) {
-        [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $key.Trim(), "User")
-        Write-Host "Key saved for your Windows user."
+        # Stored encrypted with Windows DPAPI (only your account can read it). Sent through stdin, never argv.
+        $key | python -c "import sys; from deskpilot import keys; keys.save(sys.stdin.read())"
+        $key = $null
+        if ($LASTEXITCODE -eq 0) { Write-Host "Key saved, encrypted, for your Windows user." }
     }
 }
 

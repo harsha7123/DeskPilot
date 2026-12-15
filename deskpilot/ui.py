@@ -316,6 +316,18 @@ class UI:
         self.bar_hwnd = _hwnd(p)
         self.entry.focus_set()
 
+    def offer_retry(self, text: str):
+        """Put an interrupted task back in the bar, ready to send with Enter."""
+        def do():
+            self._placeholder(False)
+            self.entry.delete(0, "end")
+            self.entry.insert(0, text)
+            # Not typing: it must wait for Enter, never start early by itself.
+            self._typed, self._typed_at, self._drafted = text, time.monotonic(), text
+            self.log("system", "Your last task was cut off (DeskPilot closed while it ran). "
+                               "It's back in the bar: press Enter to run it again, or clear it.")
+        self._call(do)
+
     def _placeholder(self, on):
         if on and not self.entry.get():
             self._ph = True
@@ -608,7 +620,8 @@ class UI:
         tk.Label(d, text=text, fg=LABEL, bg=GLASS, font=self.font(12, "bold"), wraplength=w - 44,
                  justify="left").pack(anchor="w", padx=22)
         row = tk.Frame(d, bg=GLASS); row.pack(fill="x", padx=22, pady=12)
-        bar = tk.Canvas(row, width=180, height=4, bg=FILL, highlightthickness=0); bar.pack(side="left", pady=8)
+        bar = tk.Canvas(row, width=120, height=4, bg=FILL, highlightthickness=0); bar.pack(side="left", pady=8)
+        left = tk.Label(row, text="", fg=LABEL3, bg=GLASS, font=self.font(9)); left.pack(side="left", padx=8)
         state = {"done": False, "t0": time.monotonic()}
 
         def finish(ok):
@@ -625,9 +638,10 @@ class UI:
                 return
             frac = min(1.0, (time.monotonic() - state["t0"]) / seconds)
             bar.delete("all")
-            bar.create_rectangle(0, 0, 180 * (1 - frac), 4, fill=ORANGE, outline="")
+            bar.create_rectangle(0, 0, 120 * (1 - frac), 4, fill=ORANGE, outline="")
+            left.config(text=f"cancels in {max(0, seconds - (time.monotonic() - state['t0'])):.0f} s")
             if frac >= 1:
-                return finish(True)
+                return finish(False)           # no answer means no: nothing risky happens while you're away
             d.after(30, tick)
         tick()
 

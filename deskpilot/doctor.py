@@ -1,5 +1,6 @@
 """`deskpilot doctor`: checks the setup and says what to fix, in plain words. Clicks nothing."""
 import importlib
+import os
 import platform
 import sys
 import time
@@ -67,6 +68,12 @@ def run() -> int:
         print(BAD + "No key found. Run  deskpilot  and paste it when asked, or run install.ps1.")
         return 1
     print(OK + "Key found (not shown)")
+    if keys.legacy_key():
+        print(WARN + "A key is also stored in plain text in your user environment variables. To keep only the "
+                     "encrypted copy, open DeskPilot > ••• > Change API key, then run in PowerShell:\n"
+                     '      [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $null, "User")')
+    elif os.path.exists(keys.FILE):
+        print(OK + "Key stored encrypted (Windows DPAPI, readable only by your account)")
     err = keys.check(key)
     if err:
         print(BAD + err + " Create a new key at https://platform.claude.com/keys/api-keys")

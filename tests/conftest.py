@@ -12,6 +12,9 @@ from deskpilot import history
 def _private_history(tmp_path, monkeypatch):
     """Never touch the user's real history file."""
     monkeypatch.setattr(history, "FILE", str(tmp_path / "history.jsonl"))
+    from deskpilot import crashlog, keys
+    monkeypatch.setattr(crashlog, "FILE", str(tmp_path / "deskpilot.log"))
+    monkeypatch.setattr(keys, "FILE", str(tmp_path / "key.dat"))
 
 
 class FakeUI:

@@ -21,4 +21,12 @@ Please report it privately with GitHub's **Report a vulnerability** button on th
 | Your request and accessibility text of the active window | Anthropic | Each step |
 | Nothing | Anyone else | Never; no telemetry |
 
-Screenshots are never written to disk. History (`%APPDATA%\DeskPilot\history.jsonl`) holds request text, results and timings only. The API key is stored in your Windows user environment (`HKCU\Environment`) and only sent to Anthropic.
+Screenshots are never written to disk. History (`%APPDATA%\DeskPilot\history.jsonl`) holds request text, results and timings only; the error log (`deskpilot.log`) holds error messages. API keys and card numbers are masked in both. The API key is stored encrypted with Windows DPAPI (`%APPDATA%\DeskPilot\key.dat`), readable only by your Windows account, and only sent to Anthropic over HTTPS.
+
+## Built-in protections
+
+- Confirmations that go unanswered for 30 seconds cancel the action.
+- Local checks that don't depend on the model: clicking a control named Send, Buy, Pay, Place order, Submit, Post, Delete and similar (by accessibility name, for listed elements and plain pixel clicks), pressing Ctrl+Enter or Shift+Delete, and typing what looks like a card number or an API key all ask first.
+- Dry-run and Guide are enforced in the code that acts.
+- Esc twice stops a task at any time, including while it waits to retry after a network error.
+- One instance at a time.

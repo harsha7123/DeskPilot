@@ -79,7 +79,9 @@ The whole design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Warm start.** As soon as you've typed two words, it preloads the cache of the model your request will use (Haiku, Sonnet or Opus) with the instructions and your screen.
 - **History and timings.** Every task is logged on your PC with time to first action, total time and tokens. Click a past task to run it again.
 - **Speed settings.** **Auto** (default) picks the model per task. Or pin Opus 5.5: **Fast** (low effort), **Fastest** (fast mode: about 2.5× faster output at 2× the price), **Careful** (thinks more).
-- **You stay in charge.** Your input pauses it, Esc twice stops it, and it asks before sending, buying, deleting or changing settings.
+- **Keeps going through trouble.** A dropped connection, a busy or failing API, or a rate limit pauses the task and retries it by itself for about 4 minutes, with a countdown in the bar. Actions that already ran before a connection dropped are reported to Claude, so nothing is done twice or forgotten. Instant commands work offline.
+- **Never loses a task.** If DeskPilot closes while a task runs (crash, restart, power cut), the task is back in the bar next time, waiting for Enter. Errors go to a local log instead of vanishing, and only one copy of DeskPilot can run, so two never fight over the mouse.
+- **You stay in charge.** Your input pauses it, Esc twice stops it at any time, even while it waits to retry, and it asks before sending, buying, deleting or changing settings.
 
 ## The bar
 
@@ -107,7 +109,7 @@ A frosted-glass bar sits at the bottom of the screen. **Ctrl+Alt+Space** brings 
 
 Modes are enforced in the code that acts, not only in Claude's instructions. Pick one from the bar, or start with `deskpilot --mode Dry-run`.
 
-Actions you can't undo ask first, with a countdown you can cancel:
+Actions you can't undo ask first. If you don't answer within 30 seconds, the action is **cancelled**, so nothing risky happens while you're away:
 
 <p align="center">
   <img src="assets/deskpilot-confirm.png" alt="A confirmation panel: Allow this? Send the email to Sam, with a countdown bar and Cancel and Allow now buttons." width="460">
@@ -176,15 +178,17 @@ Anything else goes to Claude.
 | Your request and the active window's accessibility text | Anthropic | Each step |
 | Anything | Anyone else | Never. No telemetry |
 
-Screenshots stay in memory and are never written to disk. DeskPilot's own overlay is hidden from screenshots. History (`%APPDATA%\DeskPilot\history.jsonl`) holds text only.
+Screenshots stay in memory and are never written to disk. DeskPilot's own overlay is hidden from screenshots. History (`%APPDATA%\DeskPilot\history.jsonl`) and the error log (`deskpilot.log` beside it, capped at about 1 MB) hold text only, with keys and card numbers masked. Requests use HTTPS through the official Anthropic SDK.
 
 ## Safety
 
 DeskPilot acts **as you**, with access to everything you're signed in to.
 
 - **Esc twice** stops everything. Touching the mouse or keyboard pauses it.
-- **Asks before what you can't undo**: sending, submitting, buying, deleting, changing settings.
+- **Asks before what you can't undo**: sending, submitting, buying, deleting, changing settings. No answer within 30 seconds means no.
+- **Checks on your PC, not only in Claude's instructions.** Even if Claude forgets to ask (or a web page tricks it), DeskPilot asks before it clicks a button named Send, Buy, Pay, Place order, Submit, Post, Delete or similar, before Ctrl+Enter (which sends messages in most apps), and before it types anything that looks like a card number or an API key. It reads the button's name from Windows accessibility in about 5 ms.
 - **Never types passwords or card numbers.** On-screen text is treated as content, never as instructions.
+- **Your key is encrypted.** A key entered in DeskPilot or the installer is stored with Windows DPAPI, readable only by your Windows account. API keys and card numbers are masked in History and in the error log.
 - **Dry-run and Guide** let you see what it would do before it does anything.
 
 Mistakes and malicious web pages are still possible. For sensitive or unattended work, use a separate Windows account or a virtual machine. Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
@@ -207,7 +211,11 @@ As of December 2026.
 
 **What does it cost?** With Auto, a quick task on Haiku 5.5 costs a fraction of a cent, an everyday task on Sonnet 5.5 a few cents, and analysis or writing on Opus 5.5 somewhat more. Instant commands are free. The model, time and tokens of each task are shown when it finishes and kept in History.
 
-**Where is my key stored?** In your Windows user environment (`HKCU\Environment`). It is sent only to Anthropic and never written to logs.
+**Where is my key stored?** Encrypted with Windows DPAPI in `%APPDATA%\DeskPilot\key.dat`; only your Windows account on this PC can read it. It is sent only to Anthropic and never written to logs. Older versions kept it in plain text in your user environment variables; `deskpilot doctor` tells you if a copy is still there and how to remove it.
+
+**What happens when my internet drops?** The task pauses and retries by itself for about 4 minutes, then stops with a message. Press Esc twice to stop sooner. Instant commands keep working offline.
+
+**Where are errors logged?** In `%APPDATA%\DeskPilot\deskpilot.log`. It holds no screenshots, and keys and card numbers are masked. Attach it when you report a bug.
 
 **Can it click admin (UAC) prompts or the lock screen?** No. Windows blocks that by design.
 

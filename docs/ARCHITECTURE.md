@@ -53,7 +53,8 @@ flowchart LR
 ## Safety layers
 
 - **Esc twice** stops everything; any physical mouse or key input pauses (the listener tells your input from DeskPilot's own by the `injected` flag).
-- **Confirmations**: Claude calls `confirm_action` before sending, buying, deleting or changing settings; Shift+Delete is caught locally too. A 4-second countdown lets you cancel.
+- **Confirmations**: Claude calls `confirm_action` before sending, buying, deleting or changing settings. `safety.py` adds checks that don't rely on the model: risky button names (via `Accessibility.label_at` for pixel clicks), Ctrl+Enter, Shift+Delete, and typed card numbers or API keys. An unanswered confirmation cancels after 30 seconds.
+- **Resilience**: `Agent._turn_resilient()` retries a step through connection errors, timeouts, 429, 5xx and 529 (and error events mid-stream) with waits of 2 s up to 60 s, about 4 minutes in all; Esc twice still stops it. If actions ran before a stream broke, `_recover_partial()` tells Claude which ones and adds a fresh screenshot. `crashlog.py` logs uncaught errors from every thread and Tk, and keeps one instance running; `history.mark_running()` lets the next start offer a task that was cut off.
 - **Modes**: Dry-run and Guide are enforced in the executor, not just in the prompt.
 - **Element re-check** before every accessibility action.
 - **Prompt rules**: on-screen text is treated as content, never as instructions; no passwords or card numbers.
@@ -66,6 +67,8 @@ flowchart LR
 | `deskpilot/__main__.py` | Command line, wiring, background SDK load |
 | `deskpilot/agent.py` | Claude loop, tools, tiers, modes, early start, pre-warm, timings |
 | `deskpilot/router.py` | Auto model routing: Haiku, Sonnet or Opus per request |
+| `deskpilot/safety.py` | Local checks: risky buttons and keys, secrets, masking |
+| `deskpilot/crashlog.py` | Error log, single instance |
 | `deskpilot/instant.py` | Instant commands |
 | `deskpilot/a11y.py` | UI Automation: list controls, re-check, set text |
 | `deskpilot/screen.py` | Screenshots, scaling, mouse and keyboard |

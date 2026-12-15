@@ -1,38 +1,88 @@
 """Finding and saving the Anthropic API key.
 
-The key lives in the user's Windows environment (HKCU\\Environment\\ANTHROPIC_API_KEY), the same place
-`setx` or the installer puts it. Reading it from there also works in terminals opened before it was set.
+A key entered in DeskPilot is stored encrypted with Windows DPAPI in %APPDATA%\\DeskPilot\\key.dat: only your
+Windows account on this PC can decrypt it, and it is never written anywhere in plain text.
+
+Lookup order: ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) already set for this process, then key.dat, then a key
+saved in the user environment (HKCU\\Environment, e.g. by `setx`), which older versions used.
 """
 import ctypes
+import ctypes.wintypes as wt
 import os
 import winreg
 
 NAME = "ANTHROPIC_API_KEY"
+FILE = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DeskPilot", "key.dat")
+_ENTROPY = b"DeskPilot API key v1"
+
+
+class _Blob(ctypes.Structure):
+    _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _blob(data: bytes) -> _Blob:
+    buf = ctypes.create_string_buffer(data, len(data))
+    return _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+
+
+def _dpapi(data: bytes, encrypt: bool) -> bytes:
+    crypt = ctypes.windll.crypt32
+    out, src, ent = _Blob(), _blob(data), _blob(_ENTROPY)
+    fn = crypt.CryptProtectData if encrypt else crypt.CryptUnprotectData
+    desc = "DeskPilot" if encrypt else None                        # 0x1 = CRYPTPROTECT_UI_FORBIDDEN
+    if not fn(ctypes.byref(src), desc, ctypes.byref(ent), None, None, 0x1, ctypes.byref(out)):
+        raise OSError("Windows couldn't " + ("encrypt" if encrypt else "decrypt") + " the key")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def _from_file() -> str | None:
+    try:
+        with open(FILE, "rb") as f:
+            return _dpapi(f.read(), encrypt=False).decode() or None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def legacy_key() -> str | None:
+    """A key in the user environment (plain text in the registry), if any."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            val, _ = winreg.QueryValueEx(k, NAME)
+            return val or None
+    except OSError:
+        return None
 
 
 def load() -> str | None:
     """Put the saved key into this process's environment if it isn't there yet."""
     if os.environ.get(NAME) or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         return os.environ.get(NAME)
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
-            val, _ = winreg.QueryValueEx(k, NAME)
-    except OSError:
-        return None
+    val = _from_file() or legacy_key()
     if val:
         os.environ[NAME] = val
-    return val or None
+    return val
 
 
 def save(key: str) -> None:
+    """Encrypt and store the key (never in plain text), and use it from now on."""
     key = key.strip()
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
-        winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, key)
+    os.makedirs(os.path.dirname(FILE), exist_ok=True)
+    tmp = FILE + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(_dpapi(key.encode(), encrypt=True))
+    os.replace(tmp, FILE)                    # never leaves a half-written key behind
     os.environ[NAME] = key
-    # Tell Windows the environment changed so newly opened apps see it.
-    HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG = 0xFFFF, 0x1A, 0x2
-    ctypes.windll.user32.SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment",
-                                             SMTO_ABORTIFHUNG, 2000, None)
+
+
+def forget() -> None:
+    try:
+        os.remove(FILE)
+    except OSError:
+        pass
+    os.environ.pop(NAME, None)
 
 
 def check(key: str) -> str | None:

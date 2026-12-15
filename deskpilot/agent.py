@@ -26,7 +26,7 @@ class _LazyAnthropic:
 
 anthropic = _LazyAnthropic()
 
-from . import history, instant, router
+from . import crashlog, history, instant, router, safety
 from .a11y import Accessibility
 from .screen import Screen
 from .speech import Speaker
@@ -68,7 +68,11 @@ TIERS = {
 
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 SETTLE = 0.2        # seconds to let the UI redraw before the auto screenshot
-CONFIRM_SECONDS = 4
+CONFIRM_SECONDS = 30            # unanswered confirmations CANCEL when this runs out
+APPROVAL_SECONDS = 20           # a confirm_action approval covers the risky click that follows it
+# Network and API trouble: wait and retry the same step instead of ending the task (about 4 minutes in all).
+RETRY_WAITS = (2, 4, 8, 15, 30, 30, 30, 60, 60)
+RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 _NO_SHOT = {"screenshot", "zoom", "cursor_position"}
 
 CUSTOM_TOOLS = [
@@ -269,7 +273,8 @@ class Agent:
     @property
     def client(self):
         if self._client is None:          # created lazily so a key entered at first run is picked up
-            self._client = anthropic.Anthropic()
+            # The SDK retries quick blips itself; the agent loop rides out longer outages (_turn_resilient).
+            self._client = anthropic.Anthropic(max_retries=3, timeout=120.0)
         return self._client
 
     @client.setter
@@ -435,21 +440,29 @@ class Agent:
         self._clock = {"t0": t0, "first_token": None, "first_action": None, "model": 0.0, "act": 0.0, "turns": 0}
         self._last_reply = ""
         error = None
+        history.mark_running(getattr(self, "_task_label", "") or text)
         try:
             self._loop(text)
         except anthropic.AuthenticationError:
+            error = "API key rejected"
             self.ui.log("error", "Your Anthropic API key is missing or was rejected.")
             self.ui._call(self.ui.ask_key, "Your API key is missing or was rejected. Paste a working key.")
         except anthropic.RateLimitError:
-            self.ui.log("error", "Rate limited by the API. Wait a moment and try again.")
+            error = "rate limited"
+            self.ui.log("error", "Still rate limited after several minutes of retrying. Try again later.")
         except anthropic.APIStatusError as e:
+            error = f"API error {e.status_code}"
             self.ui.log("error", f"API error {e.status_code}: {e.message}")
         except anthropic.APIConnectionError:
-            self.ui.log("error", "Couldn't reach the API. Check your connection.")
+            error = "no connection"
+            self.ui.log("error", "No connection to Anthropic for several minutes, so the task stopped. "
+                                 "Instant commands still work offline.")
         except Exception as e:  # keep the app alive whatever happens
             error = f"{type(e).__name__}: {e}"
+            crashlog.exception("task", e)
             self.ui.log("error", error)
         finally:
+            history.clear_running()
             self.guard.disarm()
             self.busy = False
             self.drafting, self._draft = False, ""
@@ -489,7 +502,7 @@ class Agent:
             if self.stop_flag.is_set():
                 self.ui.log("system", "Stopped.")
                 return
-            resp, results = self._turn()
+            resp, results = self._turn_resilient()
             if resp is None:
                 return
             if not results:
@@ -505,6 +518,74 @@ class Agent:
             self._maybe_escalate(results)
             self._user_message(results)
         self.ui.log("system", "Reached the step limit; stopping.")
+
+    # ---- riding out network and API trouble -------------------------------
+    @staticmethod
+    def _retryable(e: Exception) -> bool:
+        if isinstance(e, anthropic.APIConnectionError):          # offline, DNS, timeouts
+            return True
+        if isinstance(e, anthropic.APIStatusError):
+            body = e.body if isinstance(e.body, dict) else {}
+            kind = (body.get("error") or {}).get("type") if isinstance(body.get("error"), dict) else None
+            # overloaded, rate limited, server errors; also an error event in the middle of a stream
+            mid_stream = e.status_code < 400
+            return e.status_code in RETRY_STATUS or (mid_stream and kind in (
+                "overloaded_error", "api_error", "rate_limit_error", "timeout_error"))
+        # the connection dropping while a response streams in
+        return type(e).__module__.split(".")[0] in ("httpx", "httpx2", "httpcore")
+
+    def _turn_resilient(self):
+        """One step, retried with growing waits through network and API trouble. Esc twice still stops."""
+        for attempt in range(len(RETRY_WAITS) + 1):
+            self._partial = []
+            try:
+                resp, results = self._turn()
+                if attempt:
+                    self.ui.note("Back online.")
+                return resp, results
+            except Exception as e:
+                if not self._retryable(e) or attempt == len(RETRY_WAITS):
+                    raise
+                self._recover_partial()
+                wait = RETRY_WAITS[attempt]
+                after = getattr(getattr(e, "response", None), "headers", {}) or {}
+                try:
+                    wait = max(wait, min(60.0, float(after.get("retry-after", 0))))
+                except (TypeError, ValueError):
+                    pass
+                what = ("Anthropic is busy" if isinstance(e, anthropic.APIStatusError) else "Connection lost")
+                if attempt == 0:
+                    self.ui.log("system", f"{what}; the task is paused and will carry on by itself.")
+                    crashlog.write(f"retrying after {type(e).__name__}: {e}")
+                if not self._sleep_retry(wait, what):
+                    return None, []
+        return None, []
+
+    def _sleep_retry(self, seconds: float, what: str) -> bool:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if self.stop_flag.is_set():
+                self.ui.log("system", "Stopped.")
+                return False
+            self.ui.note(f"{what}. Retrying in {end - time.monotonic():.0f} s  ·  Esc twice to stop")
+            time.sleep(0.25)
+        return True
+
+    def _recover_partial(self):
+        """Actions may have run before the connection dropped. Claude never saw their results, so tell it
+        what ran and show it the screen, instead of letting it redo (or forget) them."""
+        done = [r for r in (self._partial or []) if not r.get("is_error")]
+        if not done or not self.messages or self.messages[-1]["role"] != "user":
+            return
+        names = ", ".join(r.get("_kind", "action") for r in done)
+        last = self.messages[-1]
+        if isinstance(last["content"], str):
+            last["content"] = [{"type": "text", "text": last["content"]}]
+        last["content"] = last["content"] + [
+            {"type": "text", "text": f"(The connection dropped during your last reply. These actions from it "
+                                     f"already ran: {names}. Check the screen and continue from here; "
+                                     "don't repeat them.)"},
+            self.screen.screenshot()]
 
     def _wait_for_more(self, timeout: float = 45.0) -> bool:
         with self._new_note:
@@ -545,6 +626,7 @@ class Agent:
     def _turn(self):
         """One request. Runs each tool call as soon as its block is complete."""
         results, state = [], {"failed": False}
+        self._partial = results                  # what ran so far, if the connection drops mid-reply
         c = self._clock or {"first_token": None, "first_action": None, "model": 0.0, "act": 0.0, "turns": 0}
         c["turns"] = c.get("turns", 0) + 1
         t_req, act_before = time.monotonic(), c.get("act", 0.0)
@@ -667,6 +749,7 @@ class Agent:
             return self._element_action(name, a)
         if name == "confirm_action":
             ok = self.ui.confirm(a.get("description", "Continue?"), CONFIRM_SECONDS)
+            self._approved_until = time.monotonic() + APPROVAL_SECONDS if ok else 0.0
             return "approved" if ok else "cancelled by the user - do not do it; ask what they want instead"
         raise ValueError(f"unknown tool {name}")
 
@@ -681,6 +764,9 @@ class Agent:
         self.ui.action(name, {"coordinate": list(s.to_scaled(x, y)), **({"text": a["text"]} if "text" in a else {})})
         if self.mode == "Dry-run":
             return f'Dry run: would {name.replace("_", " ")} "{label}". Shown to the user, not performed.'
+        if name == "click_element" or a.get("submit"):
+            self._gate_click(label)
+        self._gate_text(a.get("text", ""))
         if name == "click_element":
             btn, n = {"left": ("left", 1), "double": ("left", 2), "right": ("right", 1)}[a.get("click", "left")]
             s.click_real(x, y, btn, n)
@@ -716,6 +802,15 @@ class Agent:
         if "delete" in keys and "shift" in keys:
             if not self.ui.confirm("Permanently delete the selection (Shift+Delete)", CONFIRM_SECONDS):
                 raise RuntimeError("the user cancelled the permanent delete")
+        elif keys and safety.risky_keys(keys) and not self._approved():
+            if not self.ui.confirm(f"Press {a['text']} (this usually sends a message)", CONFIRM_SECONDS):
+                raise RuntimeError("the user did not allow it; ask what they want instead")
+        if name == "type":
+            self._gate_text(a.get("text", ""))
+        if name in ("left_click", "double_click") and a.get("coordinate") and not self._approved():
+            label = self.a11y.label_at(*s.to_real(a["coordinate"]))
+            if label:
+                self._gate_click(label)
 
         busy_for = s.mouse_speed + 0.5 + (float(a.get("duration", 0)) if name == "hold_key" else 0)
         self.guard.acting_until = time.monotonic() + busy_for
@@ -747,6 +842,21 @@ class Agent:
         else:
             raise ValueError(f"unsupported action {name}")
         return "OK"
+
+    # ---- local safety gates (they don't depend on Claude remembering to ask) ----
+    def _approved(self) -> bool:
+        return time.monotonic() < getattr(self, "_approved_until", 0.0)
+
+    def _gate_click(self, label: str):
+        if safety.risky_label(label) and not self._approved():
+            if not self.ui.confirm(f'Click "{label}"', CONFIRM_SECONDS):
+                raise RuntimeError(f'the user did not allow clicking "{label}"; ask what they want instead')
+            self._approved_until = time.monotonic() + APPROVAL_SECONDS
+
+    def _gate_text(self, text: str):
+        kind = safety.secret_kind(text)
+        if kind and not self.ui.confirm(f"Type what looks like {kind}", CONFIRM_SECONDS):
+            raise RuntimeError(f"the user did not allow typing {kind}. Never type secrets; ask the user to.")
 
     def _sleep(self, seconds: float):
         end = time.monotonic() + min(seconds, 300)

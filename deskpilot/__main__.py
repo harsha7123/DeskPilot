@@ -3,7 +3,7 @@ import argparse
 import threading
 
 from .screen import Screen      # imported first: sets DPI awareness
-from . import keys
+from . import crashlog, history, keys
 from .agent import Agent, MODES, TIERS
 from .guard import Guard
 from .ui import UI
@@ -26,10 +26,17 @@ def main():
         from .doctor import run
         raise SystemExit(run())
 
+    if crashlog.already_running():
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, "DeskPilot is already running.\n\nPress Ctrl+Alt+Space to open it.",
+                                         "DeskPilot", 0x40)
+        raise SystemExit(0)
+
     have_key = keys.load()          # also finds a key saved after this terminal was opened
 
     screen = Screen(mouse_speed=args.mouse_speed)
     ui = UI(screen, tier=args.tier, tiers=tuple(TIERS))
+    crashlog.install(ui.root)
 
     def on_user_input(kind):
         if not ui.user_is_on_bar():
@@ -44,6 +51,9 @@ def main():
     ui.sync_from_agent()
     if not have_key:
         ui.root.after(300, ui.ask_key)
+    cut_off = history.interrupted()
+    if cut_off:
+        ui.offer_retry(cut_off)
     # Load the Anthropic SDK while the user starts typing, not before the bar appears.
     threading.Thread(target=lambda: __import__("anthropic"), daemon=True).start()
     guard.start()

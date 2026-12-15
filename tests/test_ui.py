@@ -81,3 +81,16 @@ def test_history_panel_lists_tasks(ui):
     panels = [w for w in ui.root.winfo_children() if w.winfo_ismapped()]
     texts = [c.get("1.0", "end") for p in panels for c in p.winfo_children() if c.winfo_class() == "Text"]
     assert any("open calculator" in t and "first action 1.1 s" in t for t in texts)
+
+
+def test_interrupted_task_waits_for_enter(ui):
+    """Putting a cut-off task back in the bar must not start it early (it isn't the user typing)."""
+    calls = []
+    ui.agent.draft = calls.append
+    ui.agent.start = calls.append
+    ui.early_start = True
+    ui.offer_retry("Open Notepad and write a shopping list")
+    _pump(ui, ui.PAUSE_TO_START + 0.6)
+    assert ui.entry.get() == "Open Notepad and write a shopping list" and calls == []
+    ui._send()
+    assert calls == ["Open Notepad and write a shopping list"]

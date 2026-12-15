@@ -139,3 +139,22 @@ class Accessibility:
             except Exception:
                 pass
             return False
+
+    _CLICKABLE = {"ButtonControl", "HyperlinkControl", "MenuItemControl", "SplitButtonControl", "ListItemControl",
+                  "TabItemControl"}
+
+    def label_at(self, x: int, y: int) -> str:
+        """Name of the button or link at real pixel (x, y), or "" (used by the safety check before a pixel
+        click; a few milliseconds, and never raises)."""
+        try:
+            with auto.UIAutomationInitializerInThread(debug=False):
+                ctrl = auto.ControlFromPoint(int(x), int(y))
+                for _ in range(3):                         # the text inside a button: use the button
+                    if ctrl is None:
+                        return ""
+                    if ctrl.ControlTypeName in self._CLICKABLE:
+                        return (ctrl.Name or "").strip()[:40]
+                    ctrl = ctrl.GetParentControl()
+        except Exception:
+            pass
+        return ""

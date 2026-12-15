@@ -33,6 +33,9 @@ class FakeA11y:
     def set_text(self, i, t):
         return True
 
+    def label_at(self, x, y):
+        return ""
+
 
 @pytest.fixture
 def setup():
