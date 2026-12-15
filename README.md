@@ -112,7 +112,7 @@ Modes are enforced in the code that acts, not only in Claude's instructions. Pic
 Actions you can't undo ask first. If you don't answer within 30 seconds, the action is **cancelled**, so nothing risky happens while you're away:
 
 <p align="center">
-  <img src="assets/deskpilot-confirm.png" alt="A confirmation panel: Allow this? Send the email to Sam, with a countdown bar and Cancel and Allow now buttons." width="460">
+  <img src="assets/deskpilot-confirm.png" alt="A confirmation panel: Allow this? Send the email to Sam, with a countdown that says cancels in 29 s, and Cancel and Allow now buttons." width="460">
 </p>
 
 ## Auto model switching
@@ -170,6 +170,26 @@ Anything else goes to Claude.
 | **Small model for small tasks** | Auto sends quick UI tasks to Haiku 5.5, the fastest Claude model |
 | **Quick start-up** | The bar appears in about 1 s; the SDK loads in the background |
 
+## Keeps going, never loses a task
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/deskpilot-reconnect.png" alt="The transcript during a task: Connection lost; the task is paused and will carry on by itself. The status line reads Connection lost. Retrying in 12 s, Esc twice to stop."></td>
+    <td width="50%"><img src="assets/deskpilot-resume.png" alt="After a restart: Your last task was cut off (DeskPilot closed while it ran). It's back in the bar: press Enter to run it again, or clear it. The bar holds the task text."></td>
+  </tr>
+  <tr>
+    <td><b>Connection lost?</b> The task pauses and retries by itself, with a countdown.</td>
+    <td><b>DeskPilot closed mid-task?</b> The task is back in the bar next time.</td>
+  </tr>
+</table>
+
+- **Network and API trouble.** A dropped connection, a timeout, a busy API (529), a server error or a rate limit doesn't end the task. It waits 2 s, then longer, up to 60 s, and tries the same step again, for about 4 minutes in all. Esc twice stops it at any time, even while it waits.
+- **Nothing done twice.** If some actions already ran when the connection dropped, Claude is told which ones and gets a fresh screenshot before it continues.
+- **Crash, restart or power cut.** The task that was running comes back in the bar at the next start. It waits for you to press Enter; it never starts by itself.
+- **Errors are kept, not lost.** Unexpected errors go to `%APPDATA%\DeskPilot\deskpilot.log` (about 1 MB at most, keys and card numbers masked). Attach it when you report a bug.
+- **One copy at a time.** Starting DeskPilot again while it runs just says so, so two copies never fight over the mouse.
+- **Offline.** Instant commands keep working without a connection.
+
 ## What leaves your computer
 
 | What | Goes to | When |
@@ -190,6 +210,11 @@ DeskPilot acts **as you**, with access to everything you're signed in to.
 - **Never types passwords or card numbers.** On-screen text is treated as content, never as instructions.
 - **Your key is encrypted.** A key entered in DeskPilot or the installer is stored with Windows DPAPI, readable only by your Windows account. API keys and card numbers are masked in History and in the error log.
 - **Dry-run and Guide** let you see what it would do before it does anything.
+
+<p align="center">
+  <img src="assets/deskpilot-safety.png" alt="A confirmation from the local safety check: Allow this? Click &quot;Place your order&quot;, cancels in 29 s, with Cancel and Allow now buttons." width="460">
+  <br><sub>DeskPilot itself spotted a button named "Place your order" and asks, even if Claude didn't.</sub>
+</p>
 
 Mistakes and malicious web pages are still possible. For sensitive or unattended work, use a separate Windows account or a virtual machine. Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 

@@ -222,10 +222,40 @@ def ui_shots():
     settle()
     capture({"left": cx - 640, "top": top, "width": 1280, "height": bottom - top}, "deskpilot-auto.png")
 
-    ui.clear_log(); ui.idle("")
-    ui._confirm("Send the email to Sam", 600, lambda ok: None)
+    # Card + bar only (smaller, easier to read in the README)
+    panel = {"left": cx - 420, "top": bottom - (CARD_H + GAP + BAR_H + 64), "width": 840,
+             "height": CARD_H + GAP + BAR_H + 64}
+
+    # Riding out a dropped connection: the lines and countdown Agent._turn_resilient writes
+    ui.clear_log()
+    ui.log("you", "Fill in the delivery form with my home address")
+    ui.log("model", "◆ Auto: Sonnet 5.5  ·  everyday task")
+    ui.log("action", "  type into element 4  ·  Street")
+    ui.log("system", "Connection lost; the task is paused and will carry on by itself.")
+    ui.working()
+    settle(0.3)
+    ui.note_var.set("Connection lost. Retrying in 12 s  ·  Esc twice to stop")
     settle()
-    capture({"left": cx - 300, "top": m["top"] + 40, "width": 600, "height": 180}, "deskpilot-confirm.png")
+    capture(panel, "deskpilot-reconnect.png")
+
+    # A task cut off by a crash or restart, back in the bar (ui.offer_retry)
+    ui.clear_log(); ui._set_state("idle", "")
+    ui.offer_retry("Write a thank-you note to Sam and save it")
+    settle()
+    capture(panel, "deskpilot-resume.png")
+    ui.entry.delete(0, "end")
+
+    def confirm_shot(text, name):
+        before = set(ui.root.winfo_children())
+        ui._confirm(text, 30, lambda ok: None)
+        settle()
+        capture({"left": cx - 300, "top": m["top"] + 40, "width": 600, "height": 180}, name)
+        for w in set(ui.root.winfo_children()) - before:
+            w.destroy()
+
+    ui.clear_log(); ui.idle("")
+    confirm_shot("Send the email to Sam", "deskpilot-confirm.png")
+    confirm_shot('Click "Place your order"', "deskpilot-safety.png")   # the local check (Agent._gate_click)
     ui.root.destroy()
 
 
