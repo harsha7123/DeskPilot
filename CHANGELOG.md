@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+- Fix: the "Allow this?" panel now grows to fit long messages. A two-line safety prompt, such as "Press Enter in powershell.exe (this runs the command)", used to cover the Cancel and Allow buttons.
+- `deskpilot inspect` lists steps in the order they started.
+- README: screenshots of task memory, the run report, and the Enter and password checks.
+
 ## 0.8.0
 
 Security (from a review of every way an action could skip a check):

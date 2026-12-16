@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deskpilot"
-version = "0.8.0"
+version = "0.8.1"
 description = "Claude operates your Windows desktop while you watch: voice/text requests, starts before you finish asking."
 readme = "README.md"
 license = "MIT"
