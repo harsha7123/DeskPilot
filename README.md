@@ -197,30 +197,19 @@ Anything else goes to Claude.
 - **One copy at a time.** Starting DeskPilot again while it runs just says so, so two copies never fight over the mouse.
 - **Offline.** Instant commands keep working without a connection.
 
+## Remembers what worked
+
+<p align="center"><img src="assets/deskpilot-memory.png" width="620" alt="The DeskPilot transcript: 'Save the note to Sam as a PDF', then 'Using what worked for a similar task before.', Auto picks Sonnet 5.5, it presses Ctrl+P, clicks Microsoft Print to PDF, and replies 'Saved it as Thank you.pdf in Documents.'"></p>
+<p align="center"><sub>The real DeskPilot window with scripted transcript lines (made by <code>scripts/make_assets.py</code>), not a recorded task.</sub></p>
+
+When a task succeeds, DeskPilot keeps the steps it took on your PC: the keys it pressed and the buttons it clicked, never the text it typed. The next time you ask for something similar, Claude gets those steps as a hint and the transcript says so, so it spends fewer turns finding its way. It is only a hint: Claude still checks the screen, and every safety check still applies. Clearing History clears it, and `deskpilot --no-memory` turns it off.
+
 ## See what each task did
 
 Every task leaves a run report: each model turn (which model, how long it thought, tokens) and each action (what it did, how long it took, whether it worked). `deskpilot inspect` prints the latest one with an estimated cost and what would make it faster; `deskpilot inspect --run 2` shows the one before.
 
-An illustrative example of the format (not a recorded run):
-
-```text
-Task      Write a thank-you note to Sam in Notepad and save it
-Models    Opus 5.5
-Time      14.2 s total   ·   first action 1.9 s   ·   model 9.8 s   ·   actions 4.4 s
-Tokens    31,420 in (27,900 cached)   ·   612 out   ·   about $0.0375
-
-Steps
-     1.9s  ✓ click_element #3  ·  180 ms
-     2.1s  ✓ type "Dear Sam, thank you so much for…"  ·  2410 ms
-     4.6s  ◆ Opus 5.5 thought for 4.4 s (402 tokens out)
-     5.0s  ✓ key "ctrl+s"  ·  90 ms
-     ...
-
-Slowest action: type (2410 ms)
-
-What would help
-  · Nothing to improve: it went straight through.
-```
+<p align="center"><img src="assets/deskpilot-inspect.png" width="760" alt="deskpilot inspect in PowerShell: the task, models, total time 7.6 s with first action at 1.9 s, tokens and an estimated cost of about $0.0375, then each step with its time, the slowest action and advice"></p>
+<p align="center"><sub>The real report format, filled in from a sample run (made by <code>scripts/make_assets.py</code>), not a recorded task.</sub></p>
 
 Reports are kept in `%APPDATA%\DeskPilot\runs` (the last 50), with keys and card numbers masked and no screenshots. They never leave your computer.
 
@@ -251,6 +240,18 @@ DeskPilot acts **as you**, with access to everything you're signed in to.
 - **Your key is encrypted.** A key entered in DeskPilot or the installer is stored with Windows DPAPI, readable only by your Windows account, and wiped from the installer's memory after use. Keys, tokens and card numbers are masked in History, run reports and the error log. Text DeskPilot pastes is kept out of clipboard history (Win+V) and the clipboard is put back afterwards.
 - **Esc always gets through.** Holding a key is capped at 5 seconds and lets go the moment you press Esc twice.
 - **Dry-run and Guide** let you see what it would do before it does anything.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/deskpilot-enter-check.png" alt="Allow this? Press Enter in powershell.exe (this runs the command), cancels in 29 s, with Cancel and Allow now buttons."></td>
+    <td width="50%"><img src="assets/deskpilot-password-check.png" alt="Allow this? Type into a password field, cancels in 29 s, with Cancel and Allow now buttons."></td>
+  </tr>
+  <tr>
+    <td><b>Enter that runs a command</b> in PowerShell, Command Prompt, Windows Terminal or the Run box asks first. So does Enter that sends a chat message.</td>
+    <td><b>Password fields</b> always ask, even if you approved something else a moment ago.</td>
+  </tr>
+</table>
+<p align="center"><sub>The real confirmation panel, with the exact wording of the local checks, shown by <code>scripts/make_assets.py</code>.</sub></p>
 
 <p align="center">
   <img src="assets/deskpilot-safety.png" alt="A confirmation from the local safety check: Allow this? Click &quot;Place your order&quot;, cancels in 29 s, with Cancel and Allow now buttons." width="460">

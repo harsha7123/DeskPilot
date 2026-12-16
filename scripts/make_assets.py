@@ -252,17 +252,32 @@ def ui_shots():
     capture(panel, "deskpilot-resume.png")
     ui.entry.delete(0, "end")
 
-    def confirm_shot(text, name):
+    def confirm_shot(text, name, height=180):
         before = set(ui.root.winfo_children())
         ui._confirm(text, 30, lambda ok: None)
         settle()
-        capture({"left": cx - 300, "top": m["top"] + 40, "width": 600, "height": 180}, name)
+        capture({"left": cx - 300, "top": m["top"] + 40, "width": 600, "height": height}, name)
         for w in set(ui.root.winfo_children()) - before:
             w.destroy()
 
     ui.clear_log(); ui.idle("")
     confirm_shot("Send the email to Sam", "deskpilot-confirm.png")
     confirm_shot('Click "Place your order"', "deskpilot-safety.png")   # the local check (Agent._gate_click)
+    # 0.8.0 checks, with the exact wording of Agent._gate_enter / _gate_actions (safety.enter_risk)
+    confirm_shot("Press Enter in powershell.exe (this runs the command)", "deskpilot-enter-check.png", 210)
+    confirm_shot("Type into a password field", "deskpilot-password-check.png")
+
+    # Task memory: the line Agent._loop logs when memory.hint() finds a similar earlier task
+    ui.log("you", "Save the note to Sam as a PDF")
+    ui.log("system", "Using what worked for a similar task before.")
+    ui.log("model", "◆ Auto: Sonnet 5.5  ·  everyday task")
+    ui.log("action", "  key ctrl+p")
+    ui.log("action", "  click element 6  ·  Microsoft Print to PDF")
+    ui.log("claude", "Saved it as Thank you.pdf in Documents.")
+    ui.idle("Sonnet 5.5 · 6.8s · first action 1.1s")
+    settle()
+    capture(panel, "deskpilot-memory.png")
+    ui.clear_log(); ui.idle("")
     demo_gif(ui, cv, m, settle, panel_box={"left": cx - 640, "top": top, "width": 1280, "height": bottom - top})
     ui.root.destroy()
 
@@ -359,10 +374,59 @@ def demo_gif(ui, cv, m, settle, panel_box, width=760):
     print("demo gif:", len(frames), "frames,", round(os.path.getsize(path) / 1024), "KB")
 
 
+def inspect_shot():
+    """`deskpilot inspect` in a terminal window. The report text comes from runs.report() on a sample run."""
+    from deskpilot import runs
+    run = {"task": "Write a thank-you note to Sam in Notepad and save it", "at": "2026-12-16 18:42:07",
+           "mode": "Drive", "tier": "Auto", "models_used": ["Opus 5.5"], "seconds": 7.6, "first_action_s": 1.9,
+           "model_s": 4.0, "actions_s": 2.9, "turns": 3, "tokens": {"in": 3520, "cached": 27900, "out": 612},
+           "cost_usd": 0.0375, "result": "Saved the note as Thank you.txt in Documents.",
+           "steps": [{"kind": "turn", "t": 0.0, "model": "Opus 5.5", "s": 1.8, "out": 402},
+                     {"kind": "tool", "t": 1.9, "name": "click_element", "detail": "[Text editor] #3", "ms": 180,
+                      "ok": True},
+                     {"kind": "tool", "t": 2.1, "name": "type", "detail": '"Hi Sam, Thank you so much for helping…"',
+                      "ms": 2410, "ok": True},
+                     {"kind": "turn", "t": 4.6, "model": "Opus 5.5", "s": 0.9, "out": 120},
+                     {"kind": "tool", "t": 5.5, "name": "key", "detail": '"ctrl+s"', "ms": 90, "ok": True},
+                     {"kind": "tool", "t": 5.7, "name": "type", "detail": '"Thank you"', "ms": 140, "ok": True},
+                     {"kind": "tool", "t": 5.9, "name": "key", "detail": '"Return"', "ms": 60, "ok": True},
+                     {"kind": "turn", "t": 6.2, "model": "Opus 5.5", "s": 1.3, "out": 90}]}
+    lines = ["PS C:\\Users\\you> deskpilot inspect", ""] + runs.report(run).split("\n")
+    lh, pad, top = 24, 28, 46
+    w = 1000
+    h = top + pad + lh * len(lines) + pad
+
+    def d(dr, k):
+        dr.rounded_rectangle((0, 0, w * k - 1, h * k - 1), radius=12 * k, fill=(12, 12, 14),
+                             outline=(58, 58, 64), width=k)
+        dr.text((18 * k, 23 * k), "Windows PowerShell", font=font(15 * k), fill=(200, 200, 205), anchor="lm")
+        f = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 17 * k)
+        sym = ImageFont.truetype("C:/Windows/Fonts/seguisym.ttf", 15 * k)   # ✓ ✗ ◆, which Consolas lacks
+        cell = f.getlength("M")
+
+        def put(x, y, line, col):
+            for ch in line:                         # one monospace cell per character, symbols from Segoe
+                if ch in "✓✗◆":
+                    c = (48, 209, 88) if ch == "✓" else (255, 105, 97) if ch == "✗" else (100, 170, 255)
+                    dr.text((x + cell / 2, y), ch, font=sym, fill=c, anchor="mm")
+                else:
+                    dr.text((x, y), ch, font=f, fill=col, anchor="lm")
+                x += cell
+        for i, line in enumerate(lines):
+            col = (125, 200, 255) if i == 0 else (235, 235, 238)
+            if line.startswith(("Steps", "What would help", "Slowest")):
+                col = (255, 214, 10) if line.startswith("What") else (235, 235, 238)
+            if "✗" in line:
+                col = (255, 105, 97)
+            put(pad * k, (top + pad + i * lh) * k, line, col)
+    supersample(w, h, d, bg=(0, 0, 0, 0)).save(os.path.join(OUT, "deskpilot-inspect.png"))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     logo(False); logo(True)
     states(); modes()
     ui_shots()
+    inspect_shot()
     for f in sorted(os.listdir(OUT)):
         print(f, Image.open(os.path.join(OUT, f)).size)

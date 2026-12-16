@@ -147,6 +147,19 @@ class UI:
         return tk.Menu(self.root, tearoff=0, bg="#2c2c2e", fg=LABEL, activebackground=BLUE,
                        activeforeground="white", bd=0, font=self.font(10))
 
+    def _wrapped_lines(self, text, font, width) -> tuple[int, int]:
+        """How many lines a Label with this wraplength will need, and the height of one line."""
+        import tkinter.font as tkfont
+        f = tkfont.Font(root=self.root, font=font)
+        lines, cur = 1, ""
+        for word in text.split():
+            trial = f"{cur} {word}".strip()
+            if cur and f.measure(trial) > width:
+                lines, cur = lines + 1, word
+            else:
+                cur = trial
+        return lines, f.metrics("linespace")
+
     def _panel(self, w, h, x=None, y=None):
         m = self.screen.mon
         d = tk.Toplevel(self.root, bg=GLASS)
@@ -614,7 +627,9 @@ class UI:
     # ================================================================ confirm countdown
     def _confirm(self, text, seconds, done):
         m = self.screen.mon
-        w, h = 540, 132
+        w = 540
+        lines, line_h = self._wrapped_lines(text, self.font(12, "bold"), w - 44)
+        h = 132 + (lines - 1) * line_h            # grow for long text, so the buttons are never covered
         d = self._panel(w, h, y=m["top"] + 64)
         tk.Label(d, text="Allow this?", fg=ORANGE, bg=GLASS, font=self.font(9, "bold")).pack(anchor="w", padx=22, pady=(16, 0))
         tk.Label(d, text=text, fg=LABEL, bg=GLASS, font=self.font(12, "bold"), wraplength=w - 44,

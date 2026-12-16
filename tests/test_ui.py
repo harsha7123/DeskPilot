@@ -94,3 +94,17 @@ def test_interrupted_task_waits_for_enter(ui):
     assert ui.entry.get() == "Open Notepad and write a shopping list" and calls == []
     ui._send()
     assert calls == ["Open Notepad and write a shopping list"]
+
+
+def test_confirm_panel_grows_for_long_text(ui):
+    """A long safety message wraps; the panel must grow so Cancel / Allow stay visible."""
+    short, _ = ui._wrapped_lines("Send the email to Sam", ui.font(12, "bold"), 496)
+    long_, line_h = ui._wrapped_lines("Press Enter in powershell.exe (this runs the command) and some more words",
+                                      ui.font(12, "bold"), 496)
+    assert short == 1 and long_ >= 2 and line_h > 10
+    before = set(ui.root.winfo_children())
+    ui._confirm("Press Enter in powershell.exe (this runs the command) and some more words", 5, lambda ok: None)
+    _pump(ui)
+    panel = (set(ui.root.winfo_children()) - before).pop()
+    assert panel.winfo_height() >= 132 + line_h, "taller than the one-line panel"
+    panel.destroy()

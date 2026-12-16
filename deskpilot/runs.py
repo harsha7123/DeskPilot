@@ -86,7 +86,8 @@ def report(run: dict) -> str:
         "",
         "Steps",
     ]
-    for s in run.get("steps", []):
+    # A turn is saved when it ends but timed from when it started, so list everything by start time.
+    for s in sorted(run.get("steps", []), key=lambda s: s.get("t", 0)):
         if s.get("kind") == "turn":
             lines.append(f"  {s['t']:6.1f}s  ◆ {s['model']} thought for {s['s']:.1f} s "
                          f"({s.get('out', 0):,} tokens out)")
