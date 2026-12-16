@@ -29,12 +29,11 @@ def save(run: dict) -> str | None:
     try:
         d = folder()
         os.makedirs(d, exist_ok=True)
-        stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
-        while True:     # two runs in the same second get -00, -01, ... so names sort in order and never clash
-            path = os.path.join(d, f"{stamp}-{n:02d}.json")
-            if not os.path.exists(path):
-                break
-            n += 1
+        # Runs in the same second get -000, -001, ... after the highest so far, so names sort in order and never clash.
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        same = [int(f[len(stamp) + 1:-5]) for f in os.listdir(d)
+                if f.startswith(stamp + "-") and f[len(stamp) + 1:-5].isdigit()]
+        path = os.path.join(d, f"{stamp}-{max(same, default=-1) + 1:03d}.json")
         with open(path, "x", encoding="utf-8") as f:
             json.dump(redact(run), f, ensure_ascii=False, indent=1)
         for old in sorted(os.listdir(d))[:-KEEP]:
