@@ -29,9 +29,13 @@ def save(run: dict) -> str | None:
     try:
         d = folder()
         os.makedirs(d, exist_ok=True)
-        name = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}.json"
-        path = os.path.join(d, name)
-        with open(path, "w", encoding="utf-8") as f:
+        stamp, n = time.strftime("%Y%m%d-%H%M%S"), 0
+        while True:     # two runs in the same second get -00, -01, ... so names sort in order and never clash
+            path = os.path.join(d, f"{stamp}-{n:02d}.json")
+            if not os.path.exists(path):
+                break
+            n += 1
+        with open(path, "x", encoding="utf-8") as f:
             json.dump(redact(run), f, ensure_ascii=False, indent=1)
         for old in sorted(os.listdir(d))[:-KEEP]:
             os.remove(os.path.join(d, old))
