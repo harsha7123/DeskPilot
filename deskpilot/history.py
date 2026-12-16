@@ -38,10 +38,13 @@ def recent(n: int = 15) -> list[dict]:
 
 
 def clear() -> None:
+    """Forget the history, and with it the task memory (memory.py) built from it."""
     try:
         os.remove(FILE)
     except OSError:
         pass
+    from . import memory
+    memory.clear()
 
 
 def _running_file() -> str:

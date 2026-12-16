@@ -81,7 +81,7 @@ def run() -> int:
     print(OK + "Key accepted by Anthropic; Claude Opus 5.5 is available")
     import anthropic
     from .router import LEVELS
-    client = anthropic.Anthropic(api_key=key)
+    client = anthropic.Anthropic(api_key=key, base_url="https://api.anthropic.com")
     for level in ("light", "standard"):
         m = LEVELS[level]
         try:

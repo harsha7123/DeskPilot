@@ -10,6 +10,7 @@ Speed and token choices:
   prompt and current screenshot into Claude's cache, so the real first request skips that prefill.
 - Accessibility tree: ui_elements / click_element / type_into hit controls by name, not by guessing pixels.
 """
+import re
 import threading
 import time
 
@@ -26,9 +27,9 @@ class _LazyAnthropic:
 
 anthropic = _LazyAnthropic()
 
-from . import crashlog, history, instant, router, runs, safety
+from . import crashlog, history, instant, memory, router, runs, safety
 from .a11y import Accessibility
-from .screen import Screen
+from .screen import Screen, same, signature
 from .speech import Speaker
 
 # Modes (from Freefall's design): Drive acts with the real mouse and keyboard; Dry-run shows where it
@@ -67,9 +68,21 @@ TIERS = {
 }
 
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
-SETTLE = 0.2        # seconds to let the UI redraw before the auto screenshot
+SETTLE = 0.5        # at most this long to wait for the screen to stop changing before the auto screenshot
+MAX_SKIPPED_SHOTS = 3   # after this many "nothing changed" notes in a row, send a real screenshot anyway
 CONFIRM_SECONDS = 30            # unanswered confirmations CANCEL when this runs out
-APPROVAL_SECONDS = 20           # a confirm_action approval covers the risky click that follows it
+APPROVAL_SECONDS = 20           # a confirm_action approval covers ONE matching risky action within this time
+API_URL = "https://api.anthropic.com"
+MAX_HOLD = 5.0                  # hold_key at most this long, so Esc twice always gets through quickly
+_PRESSES = {"left_click", "double_click", "triple_click", "left_mouse_up", "left_click_drag"}
+_WITH_MODIFIERS = {"left_click", "right_click", "middle_click", "double_click", "triple_click", "scroll",
+                   "left_click_drag"}
+_FILLER = {"the", "and", "for", "this", "that", "with", "you", "your", "now", "into", "from", "click", "press",
+           "button", "please", "will", "then"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z\u0900-\u097f]{3,}", (text or "").lower()) if w not in _FILLER}
 # Network and API trouble: wait and retry the same step instead of ending the task (about 4 minutes in all).
 RETRY_WAITS = (2, 4, 8, 15, 30, 30, 30, 60, 60)
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
@@ -190,7 +203,7 @@ def _describe(a: dict) -> str:
     if a.get("coordinate"):
         parts.append(f"at {tuple(a['coordinate'])}")
     if a.get("text"):
-        t = str(a["text"])
+        t = safety.redact(str(a["text"]))       # mask first: a cut card number would no longer be recognised
         parts.append(f'"{t[:40]}…"' if len(t) > 40 else f'"{t}"')
     for k in ("key", "contains", "app", "description"):
         if a.get(k):
@@ -226,6 +239,7 @@ class Agent:
         self.busy = False
         self.usage = {"in": 0, "cached": 0, "out": 0}
         self.mode = "Drive"
+        self.use_memory = True          # offer how a similar task went before (memory.py)
         self.instant = instant.Runner(screen)
         self.speaker = Speaker()
         self._clock = {}                  # per-task timings for the history log
@@ -290,7 +304,11 @@ class Agent:
     def client(self):
         if self._client is None:          # created lazily so a key entered at first run is picked up
             # The SDK retries quick blips itself; the agent loop rides out longer outages (_turn_resilient).
-            self._client = anthropic.Anthropic(max_retries=3, timeout=120.0)
+            # api_key and base_url are given explicitly: the key isn't read from (or put in) the environment, and
+            # screenshots can only go to Anthropic, even if ANTHROPIC_BASE_URL points somewhere else.
+            from . import keys
+            self._client = anthropic.Anthropic(api_key=keys.current() or None, base_url=API_URL,
+                                               max_retries=3, timeout=120.0)
         return self._client
 
     @client.setter
@@ -456,6 +474,7 @@ class Agent:
         self._clock = {"t0": t0, "first_token": None, "first_action": None, "model": 0.0, "act": 0.0, "turns": 0}
         self._last_reply = ""
         self._steps, self._cost = [], 0.0
+        self._approval = None                    # approvals never carry over to another task
         error = None
         history.mark_running(getattr(self, "_task_label", "") or text)
         try:
@@ -492,10 +511,12 @@ class Agent:
             history.record({"text": getattr(self, "_task_label", ""), "mode": self.mode, "tier": self.tier,
                             "model": model, "models_used": [router.LEVELS[x]["label"] for x in self._levels_used]
                             if self.auto else [model],
-                            "result": self._last_reply[:200], "error": error, "seconds": round(total, 2),
+                            "result": safety.redact(self._last_reply)[:200], "error": error, "seconds": round(total, 2),
                             "first_token_s": rel("first_token"), "first_action_s": rel("first_action"),
                             "model_s": round(c["model"], 2), "actions_s": round(c["act"], 2),
                             "turns": c["turns"], "tokens": u})
+            if error is None and not self.stop_flag.is_set() and self.use_memory:
+                memory.remember(getattr(self, "_task_label", "") or text, self._steps)
             runs.save({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "task": getattr(self, "_task_label", ""),
                        "mode": self.mode, "tier": self.tier,
                        "models_used": [router.LEVELS[x]["label"] for x in self._levels_used]
@@ -503,7 +524,8 @@ class Agent:
                        "seconds": round(total, 2), "first_token_s": rel("first_token"),
                        "first_action_s": rel("first_action"), "model_s": round(c["model"], 2),
                        "actions_s": round(c["act"], 2), "turns": c["turns"], "tokens": dict(u),
-                       "cost_usd": round(self._cost, 5), "error": error, "result": self._last_reply[:300],
+                       "cost_usd": round(self._cost, 5), "error": error,
+                       "result": safety.redact(self._last_reply)[:300],
                        "steps": self._steps})
 
     def _user_message(self, blocks: list) -> None:
@@ -517,6 +539,11 @@ class Agent:
 
     def _loop(self, text: str, max_turns: int = 80):
         self.usage = {"in": 0, "cached": 0, "out": 0}
+        self._last_sig, self._skipped_shots = None, 0
+        recalled = memory.hint(getattr(self, "_task_label", "") or text) if self.use_memory else ""
+        if recalled:
+            self.ui.log("system", "Using what worked for a similar task before.")
+            self._note(recalled)
         # Send the screen up front so Claude can act on its very first turn. In a fresh conversation the
         # screenshot comes first with a cache breakpoint, so it reuses what prewarm() already cached.
         if self.messages:
@@ -729,10 +756,18 @@ class Agent:
             for r in results:
                 r.pop("_kind", None)
             return
-        time.sleep(SETTLE)
+        img = self.screen.settled(SETTLE)
+        sig = signature(img)
         content = last["content"]
         text = content if isinstance(content, str) else "OK"
-        last["content"] = [{"type": "text", "text": text}, self.screen.screenshot()]
+        if same(sig, getattr(self, "_last_sig", None)) and getattr(self, "_skipped_shots", 0) < MAX_SKIPPED_SHOTS:
+            # Nothing visible changed: say so in a few tokens instead of sending ~1,000 tokens of the same image.
+            self._skipped_shots += 1
+            last["content"] = (f"{text}. Nothing visible changed: the screen is the same as in your last "
+                               "screenshot. If you expected a change, the action may not have worked.")
+        else:
+            self._last_sig, self._skipped_shots = sig, 0
+            last["content"] = [{"type": "text", "text": text}, self.screen.block(img)]
         for r in results:
             r.pop("_kind", None)
 
@@ -744,10 +779,12 @@ class Agent:
         if steps is not None:
             t0 = (self._clock or {}).get("t0", t)
             a = b.input if isinstance(b.input, dict) else {}
+            label, self._acted_label = getattr(self, "_acted_label", None), None
+            detail = (f"[{label}] " if label else "") + _describe(a)
             step = {"kind": "tool", "t": round(t - t0, 2), "name": a.get("action") or b.name,
-                    "detail": _describe(a), "ms": round((time.monotonic() - t) * 1000), "ok": not r.get("is_error")}
+                    "detail": detail.strip(), "ms": round((time.monotonic() - t) * 1000), "ok": not r.get("is_error")}
             if r.get("is_error"):
-                step["error"] = str(r.get("content", ""))[:120]
+                step["error"] = safety.redact(str(r.get("content", "")))[:120]
             steps.append(step)
         return r
 
@@ -797,7 +834,8 @@ class Agent:
             return self._element_action(name, a)
         if name == "confirm_action":
             ok = self.ui.confirm(a.get("description", "Continue?"), CONFIRM_SECONDS)
-            self._approved_until = time.monotonic() + APPROVAL_SECONDS if ok else 0.0
+            self._approval = {"words": _words(a.get("description", "")),
+                              "until": time.monotonic() + APPROVAL_SECONDS} if ok else None
             return "approved" if ok else "cancelled by the user - do not do it; ask what they want instead"
         raise ValueError(f"unknown tool {name}")
 
@@ -805,6 +843,7 @@ class Agent:
         s = self.screen
         # Check the element again right before acting: refuse if it moved, vanished or was relabelled.
         x, y, label = self.a11y.verify(a["id"])            # real screen pixels
+        self._acted_label = label
         if self.mode == "Guide":
             raise RuntimeError("Guide mode: don't act. Point at it with annotate instead.")
         self.guard.acting_until = time.monotonic() + s.mouse_speed + 0.6 + len(a.get("text", "")) * 0.005
@@ -814,7 +853,12 @@ class Agent:
             return f'Dry run: would {name.replace("_", " ")} "{label}". Shown to the user, not performed.'
         if name == "click_element" or a.get("submit"):
             self._gate_click(label)
-        self._gate_text(a.get("text", ""))
+        if name == "type_into":
+            self._gate_text(a.get("text", ""))
+            if self.a11y.is_password(a["id"]):
+                self._ask(f'type into the password field "{label}"', allow_approval=False)
+            if a.get("submit"):
+                self._gate_enter(label)
         if name == "click_element":
             btn, n = {"left": ("left", 1), "double": ("left", 2), "right": ("right", 1)}[a.get("click", "left")]
             s.click_real(x, y, btn, n)
@@ -831,7 +875,9 @@ class Agent:
     def _computer(self, name: str, a: dict):
         s = self.screen
         if name == "screenshot":
-            return [s.screenshot()]
+            img = s.grab_small()
+            self._last_sig, self._skipped_shots = signature(img), 0
+            return [s.block(img)]
         if name == "zoom":
             return [s.zoom(a["region"])]
         if name == "cursor_position":
@@ -846,21 +892,9 @@ class Agent:
                 self.ui.flash(s.to_real(a["coordinate"]), name.replace("_", " "))
             self.ui.action(name, a)
             return "Dry run: shown to the user, not performed."
-        keys = a.get("text", "").lower() if name == "key" else ""
-        if "delete" in keys and "shift" in keys:
-            if not self.ui.confirm("Permanently delete the selection (Shift+Delete)", CONFIRM_SECONDS):
-                raise RuntimeError("the user cancelled the permanent delete")
-        elif keys and safety.risky_keys(keys) and not self._approved():
-            if not self.ui.confirm(f"Press {a['text']} (this usually sends a message)", CONFIRM_SECONDS):
-                raise RuntimeError("the user did not allow it; ask what they want instead")
-        if name == "type":
-            self._gate_text(a.get("text", ""))
-        if name in ("left_click", "double_click") and a.get("coordinate") and not self._approved():
-            label = self.a11y.label_at(*s.to_real(a["coordinate"]))
-            if label:
-                self._gate_click(label)
+        self._gate_actions(name, a)
 
-        busy_for = s.mouse_speed + 0.5 + (float(a.get("duration", 0)) if name == "hold_key" else 0)
+        busy_for = s.mouse_speed + 0.5 + (min(float(a.get("duration", 0)), MAX_HOLD) if name == "hold_key" else 0)
         self.guard.acting_until = time.monotonic() + busy_for
         if "coordinate" in a and name != "left_click_drag":
             self.ui.flash(s.to_real(a["coordinate"]))
@@ -886,25 +920,77 @@ class Agent:
         elif name == "key":
             s.key(a["text"], a.get("repeat", 1))
         elif name == "hold_key":
-            s.hold_key(a["text"], a["duration"])
+            s.hold_key(a["text"], min(float(a["duration"]), MAX_HOLD), stop=self.stop_flag.is_set)
         else:
             raise ValueError(f"unsupported action {name}")
         return "OK"
 
     # ---- local safety gates (they don't depend on Claude remembering to ask) ----
-    def _approved(self) -> bool:
-        return time.monotonic() < getattr(self, "_approved_until", 0.0)
+    def _approval_covers(self, what: str) -> bool:
+        """A confirm_action approval covers ONE later risky action, and only one its description named
+        (approving "Send the email" covers clicking Send once; it doesn't unlock anything else)."""
+        ap = getattr(self, "_approval", None)
+        if not ap or time.monotonic() > ap["until"]:
+            return False
+        if _words(what) & ap["words"]:
+            self._approval = None
+            return True
+        return False
+
+    def _ask(self, what: str, covered_by: str = "", allow_approval: bool = True, refusal: str = ""):
+        if allow_approval and self._approval_covers(covered_by or what):
+            return
+        if not self.ui.confirm(what[:1].upper() + what[1:], CONFIRM_SECONDS):
+            raise RuntimeError(refusal or f"the user did not allow this ({what}); "
+                                          "don't try another way, ask what they want")
 
     def _gate_click(self, label: str):
-        if safety.risky_label(label) and not self._approved():
-            if not self.ui.confirm(f'Click "{label}"', CONFIRM_SECONDS):
-                raise RuntimeError(f'the user did not allow clicking "{label}"; ask what they want instead')
-            self._approved_until = time.monotonic() + APPROVAL_SECONDS
+        if safety.risky_label(label):
+            self._ask(f'click "{label}"', label)
 
     def _gate_text(self, text: str):
         kind = safety.secret_kind(text)
-        if kind and not self.ui.confirm(f"Type what looks like {kind}", CONFIRM_SECONDS):
-            raise RuntimeError(f"the user did not allow typing {kind}. Never type secrets; ask the user to.")
+        if kind:                                   # never covered by an earlier approval
+            self._ask(f"type what looks like {kind}", allow_approval=False,
+                      refusal=f"the user did not allow typing {kind}. Never type secrets; ask the user to.")
+
+    def _gate_enter(self, field: str = ""):
+        """Enter that runs a command (terminal, Run box) or sends a message (chat app, message field)."""
+        fg = self.a11y.foreground()
+        why = safety.enter_risk(fg.get("process", ""), field or self.a11y.focused().get("name", ""))
+        if why:
+            self._ask(why, "send submit post reply run command execute enter")
+
+    def _gate_actions(self, name: str, a: dict):
+        """Every local check for a computer action, whatever form Claude uses for it."""
+        s = self.screen
+        for key in ("coordinate", "start_coordinate"):
+            if a.get(key) and self.a11y.own_window_at(*s.to_real(a[key])):
+                raise RuntimeError("that point is on DeskPilot's own window; never click or drag on it")
+        spec = a.get("text", "") if name in ("key", "hold_key") else ""
+        mods = a.get("text", "") if name in _WITH_MODIFIERS else ""
+        if name in ("key", "hold_key", "type") and self.a11y.foreground().get("ours") \
+                and "win" not in safety.keyset(spec):
+            raise RuntimeError("DeskPilot's own bar has keyboard focus: click the app you want first")
+        for combo in filter(None, (spec, mods)):
+            why = safety.key_risk(combo)
+            if why:
+                self._ask(why, "send delete run command " + combo)
+        if spec and "enter" in safety.keyset(spec):
+            self._gate_enter()
+        if name == "type":
+            text = a.get("text", "")
+            self._gate_text(text)
+            if self.a11y.focused().get("password"):
+                self._ask("type into a password field", allow_approval=False)
+            if "\n" in text or "\r" in text:      # a typed line break is an Enter key press
+                self._gate_enter()
+        if name in _PRESSES:
+            xy = a.get("coordinate")               # for a drag, where the button is released
+            real = s.to_real(xy) if xy else s.cursor_real()
+            label = self.a11y.label_at(*real)
+            if label:
+                self._gate_click(label)
 
     def _sleep(self, seconds: float):
         end = time.monotonic() + min(seconds, 300)

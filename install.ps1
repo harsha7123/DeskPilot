@@ -33,7 +33,9 @@ if ($existing) {
     Write-Host "Paste your Anthropic API key (from https://platform.claude.com/keys/api-keys)."
     Write-Host "Press Enter to skip; DeskPilot will ask on first launch."
     $secure = Read-Host "API key" -AsSecureString
-    $key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }   # wipe the unprotected copy from memory
     if ($key) {
         # Stored encrypted with Windows DPAPI (only your account can read it). Sent through stdin, never argv.
         $key | python -c "import sys; from deskpilot import keys; keys.save(sys.stdin.read())"

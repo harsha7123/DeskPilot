@@ -79,6 +79,8 @@ The whole design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Voice in, voice out.** 🎙 starts Windows voice typing in the bar. Replies are spoken with the built-in Windows voice, offline.
 - **Streams and acts.** Each action runs the moment Claude finishes writing it, and each step comes back with a fresh screenshot, so no turn is spent just looking.
 - **Warm start.** As soon as you've typed two words, it preloads the cache of the model your request will use (Haiku, Sonnet or Opus) with the instructions and your screen.
+- **Remembers what worked.** After a task succeeds, the steps it took are kept on your PC (what was clicked or pressed, never what was typed). Ask for something similar later and Claude gets those steps as a hint, so it skips exploring. Clearing History clears it; `deskpilot --no-memory` turns it off.
+- **Sends less.** If nothing on screen changed after an action, Claude gets one line saying so instead of the same picture again (about 1,000 tokens saved each time), which also tells it the action may not have worked.
 - **History and timings.** Every task is logged on your PC with time to first action, total time and tokens. Click a past task to run it again.
 - **Speed settings.** **Auto** (default) picks the model per task. Or pin Opus 5.5: **Fast** (low effort), **Fastest** (fast mode: about 2.5× faster output at 2× the price), **Careful** (thinks more).
 - **Keeps going through trouble.** A dropped connection, a busy or failing API, or a rate limit pauses the task and retries it by itself for about 4 minutes, with a countdown in the bar. Actions that already ran before a connection dropped are reported to Claude, so nothing is done twice or forgotten. Instant commands work offline.
@@ -166,6 +168,9 @@ Anything else goes to Claude.
 | **Actions run as they stream** | The first click happens while Claude is still writing the next one |
 | **No turns spent looking** | Each step's result carries a fresh screenshot |
 | **Small screenshots** | JPEG, about 1,000 tokens each; old ones are trimmed server-side |
+| **No repeated screenshots** | An unchanged screen is described in one line instead of sent again |
+| **Waits only as long as needed** | After each action it captures as soon as the screen stops changing (about 150 ms) instead of a fixed pause |
+| **Knows how it went last time** | A similar earlier task's steps are passed as a hint, so fewer turns are spent exploring |
 | **Warm cache** | Pre-warmed for the routed model while you type |
 | **Clicks by name** | No misses and retries from pixel guessing |
 | **No model for simple things** | Instant commands in about a millisecond |
@@ -227,7 +232,7 @@ Reports are kept in `%APPDATA%\DeskPilot\runs` (the last 50), with keys and card
 | Your request and the active window's accessibility text | Anthropic | Each step |
 | Anything | Anyone else | Never. No telemetry |
 
-Screenshots stay in memory and are never written to disk. DeskPilot's own overlay is hidden from screenshots. History (`%APPDATA%\DeskPilot\history.jsonl`) and the error log (`deskpilot.log` beside it, capped at about 1 MB) hold text only, with keys and card numbers masked. Requests use HTTPS through the official Anthropic SDK.
+Screenshots stay in memory and are never written to disk. DeskPilot's own overlay is hidden from screenshots. History (`%APPDATA%\DeskPilot\history.jsonl`), run reports, task memory and the error log (`deskpilot.log` beside it, capped at about 1 MB) hold text only, with keys, access tokens and card numbers masked; task memory never holds what was typed. Requests use HTTPS through the official Anthropic SDK and always go to `api.anthropic.com`, even if an environment variable says otherwise. Your API key stays inside DeskPilot: it is not put in the environment, so apps DeskPilot opens don't inherit it.
 
 ## Safety
 
@@ -235,9 +240,16 @@ DeskPilot acts **as you**, with access to everything you're signed in to.
 
 - **Esc twice** stops everything. Touching the mouse or keyboard pauses it.
 - **Asks before what you can't undo**: sending, submitting, buying, deleting, changing settings. No answer within 30 seconds means no.
-- **Checks on your PC, not only in Claude's instructions.** Even if Claude forgets to ask (or a web page tricks it), DeskPilot asks before it clicks a button named Send, Buy, Pay, Place order, Submit, Post, Delete or similar, before Ctrl+Enter (which sends messages in most apps), and before it types anything that looks like a card number or an API key. It reads the button's name from Windows accessibility in about 5 ms.
+- **Checks on your PC, not only in Claude's instructions.** Even if Claude forgets to ask, or a web page or email tries to trick it, DeskPilot itself asks before:
+  - clicking a button named Send, Buy, Pay, Place order, Submit, Post, Delete, Install, Run, Confirm, Allow, Withdraw or similar (also common German, Spanish, French, Italian, Dutch, Polish and Hindi words), with any kind of click: single, double, triple, drag or mouse-down/up;
+  - pressing Enter where it runs a command (PowerShell, Command Prompt, Windows Terminal, the Run box) or sends a message (Teams, Slack, WhatsApp, Discord and other chat apps, or a field named like "Type a message"), including a line break inside typed text;
+  - key combinations that send, run or delete: Ctrl+Enter, Alt+S, Shift+Delete, Win+R, Win+X, however they're written;
+  - typing into a password field, or typing anything that looks like a card number, an API key or an access token (Anthropic, OpenAI, AWS, GitHub, Slack, Google).
+- **An OK covers one action.** When you approve something, it covers that one action, the one you were shown, and only in the current task. It never unlocks anything else.
+- **It never operates itself.** Clicks on DeskPilot's own window and typing into its own bar are refused, so a web page can't make Claude "answer for you" in the bar.
 - **Never types passwords or card numbers.** On-screen text is treated as content, never as instructions.
-- **Your key is encrypted.** A key entered in DeskPilot or the installer is stored with Windows DPAPI, readable only by your Windows account. API keys and card numbers are masked in History and in the error log.
+- **Your key is encrypted.** A key entered in DeskPilot or the installer is stored with Windows DPAPI, readable only by your Windows account, and wiped from the installer's memory after use. Keys, tokens and card numbers are masked in History, run reports and the error log. Text DeskPilot pastes is kept out of clipboard history (Win+V) and the clipboard is put back afterwards.
+- **Esc always gets through.** Holding a key is capped at 5 seconds and lets go the moment you press Esc twice.
 - **Dry-run and Guide** let you see what it would do before it does anything.
 
 <p align="center">
@@ -281,6 +293,7 @@ As of December 2026.
 
 - Windows only, primary monitor only.
 - Auto picks models from the wording of your request with simple rules, not by reading the screen. If a task lands on too small a model it moves up by itself; to skip that, pin Opus 5.5 with **Fast**, **Fastest** or **Careful**.
+- The local checks rely on names Windows reports. A web chat box with no accessible name, or a button whose name doesn't say what it does, can slip past them; Claude's own instructions to ask still apply there.
 - Live mode (always-on voice and screen) and other model providers are not included.
 
 ## Contributing
@@ -300,5 +313,7 @@ Releases are cut by pushing a version tag; GitHub Actions tests it and publishes
 MIT. See [LICENSE](LICENSE).
 
 Instant commands, the Dry-run and Guide modes, the element re-check, the timing log and the doctor command were inspired by [Freefall](https://github.com/walidboulanouar/freefall) (MIT). They were reimplemented here for Windows; no Freefall code is included.
+
+Task memory was inspired by the experience memory in [Agent S](https://github.com/simular-ai/Agent-S) (Apache-2.0), and telling Claude when an action changed nothing by the "verify after action" design of [DSH Computer Use for Windows](https://github.com/Altairpaca/dsh-computer-use-windows) (MIT). Both were written from scratch here; no code from either is included.
 
 Run reports (`deskpilot inspect`) and tag-driven releases were inspired by [ZeneraNeo](https://github.com/zenera-ai/ZeneraNeo) (MIT), whose runs leave an inspectable trajectory. No ZeneraNeo code is included.

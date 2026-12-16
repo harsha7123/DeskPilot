@@ -24,6 +24,8 @@ def main():
                    help="Drive (acts), Dry-run (shows, doesn't act) or Guide (explains and points)")
     p.add_argument("--mouse-speed", type=float, default=0.1, help="seconds per mouse move (0 = instant)")
     p.add_argument("--quiet", action="store_true", help="don't speak replies aloud")
+    p.add_argument("--no-memory", action="store_true",
+                   help="don't remember how tasks went or offer that to Claude as a hint")
     args = p.parse_args()
     if args.command == "doctor":
         from .doctor import run
@@ -56,6 +58,7 @@ def main():
     agent = Agent(ui, guard, screen, tier=args.tier)
     agent.mode = args.mode
     agent.speaker.enabled = not args.quiet
+    agent.use_memory = not args.no_memory
     ui.agent = agent
     ui.sync_from_agent()
     if not have_key:

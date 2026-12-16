@@ -72,9 +72,22 @@ def _clipboard_get():
         _u32.CloseClipboard()
 
 
-def _clipboard_set(text: str):
-    data = ctypes.create_unicode_buffer(text)
-    size = ctypes.sizeof(data)
+_PRIVATE_FORMATS = ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
+                    "CanUploadToCloudClipboard")
+_u32.RegisterClipboardFormatW.restype = ctypes.c_uint
+
+
+def _global(data: bytes) -> int:
+    h = _k32.GlobalAlloc(_GMEM_MOVEABLE, max(len(data), 1))
+    p = _k32.GlobalLock(h)
+    ctypes.memmove(p, data, len(data))
+    _k32.GlobalUnlock(h)
+    return h
+
+
+def _clipboard_set(text: str | None, private: bool = False):
+    """Put text on the clipboard (None empties it). private=True keeps it out of clipboard history (Win+V),
+    cloud clipboard and clipboard monitors."""
     for _ in range(10):
         if _u32.OpenClipboard(None):
             break
@@ -83,13 +96,31 @@ def _clipboard_set(text: str):
         raise RuntimeError("clipboard is busy")
     try:
         _u32.EmptyClipboard()
-        h = _k32.GlobalAlloc(_GMEM_MOVEABLE, size)
-        p = _k32.GlobalLock(h)
-        ctypes.memmove(p, data, size)
-        _k32.GlobalUnlock(h)
-        _u32.SetClipboardData(_CF_UNICODETEXT, h)
+        if text is not None:
+            _u32.SetClipboardData(_CF_UNICODETEXT, _global(text.encode("utf-16-le") + b"\0\0"))
+            if private:
+                for fmt in _PRIVATE_FORMATS:
+                    _u32.SetClipboardData(_u32.RegisterClipboardFormatW(fmt), _global(b"\0\0\0\0"))
     finally:
         _u32.CloseClipboard()
+
+
+# ---- "did anything change?" -------------------------------------------------------------------------------
+# A 160 x 90 grey thumbnail: each cell is ~12 px on a 1080p screen, so one typed character, a ticked box or a
+# blinking caret all count as a change. Errs towards "changed": a false "unchanged" would mislead Claude.
+SIG_SIZE = (160, 90)
+SIG_TOLERANCE = 16          # max grey-level difference of any cell (0-255) still counted as "the same"
+
+
+def signature(img: Image.Image) -> Image.Image:
+    return img.convert("L").resize(SIG_SIZE, Image.BOX)
+
+
+def same(a, b) -> bool:
+    if a is None or b is None or a.size != b.size:
+        return False
+    from PIL import ImageChops
+    return ImageChops.difference(a, b).getextrema()[1] <= SIG_TOLERANCE
 
 
 class Screen:
@@ -126,8 +157,28 @@ class Screen:
         data = base64.b64encode(buf.getvalue()).decode()   # kept in memory only, never written to disk
         return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}}
 
+    def grab_small(self) -> Image.Image:
+        """The screen at the size Claude sees it."""
+        return self._grab().resize((self.sw, self.sh), Image.BILINEAR)
+
+    def block(self, img: Image.Image) -> dict:
+        return self._png_block(img)
+
     def screenshot(self) -> dict:
-        return self._png_block(self._grab().resize((self.sw, self.sh), Image.BILINEAR))
+        return self._png_block(self.grab_small())
+
+    def settled(self, max_wait: float = 0.5, step: float = 0.04) -> Image.Image:
+        """Wait until the screen stops changing (two matching frames), at most max_wait seconds.
+        Faster than a fixed pause when the app is already done, and steadier when it is animating."""
+        end = time.monotonic() + max_wait
+        prev = self.grab_small()
+        while time.monotonic() < end:
+            time.sleep(step)
+            cur = self.grab_small()
+            if same(signature(prev), signature(cur)):
+                return cur
+            prev = cur
+        return prev
 
     def zoom(self, region) -> dict:
         x0, y0 = self.to_real(region[:2])
@@ -185,23 +236,30 @@ class Screen:
             pyautogui.write(text, interval=0)
             return
         old = _clipboard_get()
-        _clipboard_set(text.replace("\n", "\r\n"))
+        _clipboard_set(text.replace("\n", "\r\n"), private=True)
         pyautogui.hotkey("ctrl", "v")
         time.sleep(0.2)
-        if old is not None:
-            _clipboard_set(old)
+        _clipboard_set(old)        # put back what was there, or leave it empty: never leave the typed text behind
 
     def key(self, text: str, repeat: int = 1):
         for _ in range(max(1, min(int(repeat or 1), 100))):
             pyautogui.hotkey(*_combo(text))
 
-    def hold_key(self, text: str, duration: float):
+    def hold_key(self, text: str, duration: float, stop=lambda: False):
         keys = _combo(text)
-        for k in keys:
-            pyautogui.keyDown(k)
-        time.sleep(min(float(duration), 300))
-        for k in reversed(keys):
-            pyautogui.keyUp(k)
+        end = time.monotonic() + min(float(duration), 5.0)
+        try:
+            for k in keys:
+                pyautogui.keyDown(k)
+            while time.monotonic() < end and not stop():     # Esc twice lets go at once
+                time.sleep(0.05)
+        finally:
+            for k in reversed(keys):
+                pyautogui.keyUp(k)
+
+    def cursor_real(self) -> tuple[int, int]:
+        p = pyautogui.position()
+        return int(p[0]), int(p[1])
 
     def cursor(self) -> str:
         x, y = self.to_scaled(*pyautogui.position())

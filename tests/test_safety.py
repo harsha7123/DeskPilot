@@ -108,7 +108,8 @@ def test_key_is_stored_encrypted(monkeypatch):
     secret = FAKE_KEY + "-not-real"
     keys.save(secret)
     assert secret.encode() not in open(keys.FILE, "rb").read(), "not in plain text on disk"
-    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert keys.current() == secret and "ANTHROPIC_API_KEY" not in os.environ, "kept out of the environment"
+    keys._current = None
     assert keys.load() == secret
     keys.forget()
     assert not os.path.exists(keys.FILE) and keys.load() is None

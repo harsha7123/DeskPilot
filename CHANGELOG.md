@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0
+
+Security (from a review of every way an action could skip a check):
+- Enter, or a typed line break, now asks first in terminals, the Run box, chat apps and message fields. Before, a command typed into PowerShell or the Run box ran without a prompt.
+- Key combinations are normalised, so every spelling is checked (`Control_L+Return`, `ctrl+KP_Enter`, `shift+del`), including `hold_key` and keys held during a click. Win+R and Win+X ask first.
+- Every kind of click is checked against risky button names: triple-click, drag, mouse-down/up, not only single and double clicks. Web "buttons" without a real button role are found too.
+- More risky names (Install, Run, Confirm, Allow, Withdraw, Unsubscribe...) and common words in other languages.
+- Approvals are single-use and tied to what was approved, and never carry over to the next task. Before, one approval let every risky action through for 20 seconds.
+- DeskPilot refuses to click its own window or type into its own bar.
+- Typing into password fields always asks. OpenAI, AWS, GitHub, Slack and Google tokens are caught and masked, and masking now happens before text is shortened.
+- The API key is no longer put in the environment of apps DeskPilot opens, and requests always go to api.anthropic.com.
+- Pasted text stays out of clipboard history, and the clipboard is restored afterwards. `hold_key` is capped at 5 s and lets go on Esc. The installer wipes the key from memory.
+
+Faster and cheaper:
+- Unchanged screens are described in one line instead of being sent again (about 1,000 tokens each).
+- Waits only until the screen stops changing after an action (about 150 ms) instead of a fixed pause.
+- Task memory: steps from a similar earlier task are given to Claude as a hint (never typed text). `--no-memory` turns it off.
+
 ## 0.7.0
 
 - **Run reports.** Every task saves a step-by-step record: each model turn (model, thinking time, tokens) and each action (what it did, how long, whether it worked), with an estimated cost. `deskpilot inspect` prints the latest with the slowest action and what would make it faster; `--run 2` shows the one before. Kept locally, last 50, secrets masked, no screenshots.

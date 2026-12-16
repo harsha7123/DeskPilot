@@ -56,14 +56,22 @@ def legacy_key() -> str | None:
         return None
 
 
+_current: str | None = None      # the key in use; kept in memory, never put in the environment, so apps that
+                                 # DeskPilot opens don't inherit it
+
+
 def load() -> str | None:
-    """Put the saved key into this process's environment if it isn't there yet."""
+    """Find the key: your environment, then the encrypted file, then an old plain-text copy."""
+    global _current
     if os.environ.get(NAME) or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
-        return os.environ.get(NAME)
-    val = _from_file() or legacy_key()
-    if val:
-        os.environ[NAME] = val
-    return val
+        _current = os.environ.get(NAME)
+        return _current
+    _current = _from_file() or legacy_key()
+    return _current
+
+
+def current() -> str | None:
+    return _current
 
 
 def save(key: str) -> None:
@@ -74,7 +82,8 @@ def save(key: str) -> None:
     with open(tmp, "wb") as f:
         f.write(_dpapi(key.encode(), encrypt=True))
     os.replace(tmp, FILE)                    # never leaves a half-written key behind
-    os.environ[NAME] = key
+    global _current
+    _current = key
 
 
 def forget() -> None:
@@ -82,14 +91,15 @@ def forget() -> None:
         os.remove(FILE)
     except OSError:
         pass
-    os.environ.pop(NAME, None)
+    global _current
+    _current = None
 
 
 def check(key: str) -> str | None:
     """Returns None if the key works, else a short reason. Free call: it only looks up a model."""
     import anthropic
     try:
-        anthropic.Anthropic(api_key=key.strip()).models.retrieve("claude-opus-5-5")
+        anthropic.Anthropic(api_key=key.strip(), base_url="https://api.anthropic.com").models.retrieve("claude-opus-5-5")
         return None
     except anthropic.AuthenticationError:
         return "That key was rejected (invalid or revoked)."

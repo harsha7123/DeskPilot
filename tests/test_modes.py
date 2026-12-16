@@ -12,6 +12,7 @@ class RecordingScreen:
         self.did = []
 
     def cursor(self): return "X=1, Y=2"
+    def cursor_real(self): return (1, 2)
     def to_real(self, xy): return xy
     def to_scaled(self, x, y): return (x, y)
 
@@ -22,8 +23,24 @@ class RecordingScreen:
 
 
 class FakeA11y:
-    def __init__(self, changed=False):
-        self.changed = changed
+    """Stands in for the accessibility tree. Tests set what is under the pointer, which app has focus, etc."""
+
+    def __init__(self, changed=False, label="", process="notepad.exe", field="", password=False, ours=False,
+                 own_at=False):
+        self.changed, self.label, self.process, self.field = changed, label, process, field
+        self.password, self.ours, self.own_at = password, ours, own_at
+
+    def foreground(self):
+        return {"process": self.process, "title": "", "ours": self.ours}
+
+    def focused(self):
+        return {"type": "EditControl", "name": self.field, "password": self.password}
+
+    def own_window_at(self, x, y):
+        return self.own_at
+
+    def is_password(self, i):
+        return self.password
 
     def verify(self, i):
         if self.changed:
@@ -34,7 +51,7 @@ class FakeA11y:
         return True
 
     def label_at(self, x, y):
-        return ""
+        return self.label
 
 
 @pytest.fixture
@@ -85,6 +102,6 @@ def test_changed_element_is_refused(setup):
 
 def test_permanent_delete_asks_first(setup):
     ag, scr, ui = setup
-    with pytest.raises(RuntimeError, match="cancelled"):
+    with pytest.raises(RuntimeError, match="did not allow"):
         ag._computer("key", {"text": "shift+Delete"})
     assert ("confirm", "Permanently delete the selection (Shift+Delete)") in ui.calls and scr.did == []
