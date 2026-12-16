@@ -1,4 +1,5 @@
-"""Run with:  deskpilot   (or  python -m deskpilot)   [--tier Fast|Fastest|Careful]"""
+"""Run with:  deskpilot   (or  python -m deskpilot)   [--tier Fast|Fastest|Careful]
+Also:  deskpilot doctor   (check the setup)   ·   deskpilot inspect [--run N]   (report of the last task)"""
 import argparse
 import threading
 
@@ -13,7 +14,9 @@ HOTKEY = "<ctrl>+<alt>+<space>"
 
 def main():
     p = argparse.ArgumentParser(prog="deskpilot")
-    p.add_argument("command", nargs="?", choices=["doctor"], help="doctor: check the setup and exit")
+    p.add_argument("command", nargs="?", choices=["doctor", "inspect"],
+                   help="doctor: check the setup and exit; inspect: step-by-step report of the last task")
+    p.add_argument("--run", type=int, default=1, help="with inspect: which run to show (1 = latest)")
     p.add_argument("--tier", default="Auto", choices=list(TIERS),
                    help="Auto (default: Haiku, Sonnet or Opus per task), or pin Opus 5.5: "
                         "Fast, Fastest (fast mode, 2x price) or Careful (thinks more)")
@@ -25,6 +28,12 @@ def main():
     if args.command == "doctor":
         from .doctor import run
         raise SystemExit(run())
+    if args.command == "inspect":
+        import sys
+        from .runs import inspect
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        raise SystemExit(inspect(args.run))
 
     if crashlog.already_running():
         import ctypes

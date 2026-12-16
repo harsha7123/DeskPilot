@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/harsha7123/Skydive_re/actions/workflows/ci.yml"><img src="https://github.com/harsha7123/Skydive_re/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/harsha7123/DeskPilot/actions/workflows/ci.yml"><img src="https://github.com/harsha7123/DeskPilot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0a84ff" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/Claude-Haiku%20%C2%B7%20Sonnet%20%C2%B7%20Opus-1c1c1e" alt="Claude Haiku, Sonnet and Opus">
@@ -31,16 +31,17 @@ It runs on Claude through Anthropic's computer-use API, with your own [Anthropic
 Windows 10 or 11, with [Python 3.10+](https://www.python.org/downloads/) (tick **"Add python.exe to PATH"** during setup).
 
 ```powershell
-git clone https://github.com/harsha7123/Skydive_re.git
-cd Skydive_re
+git clone https://github.com/harsha7123/DeskPilot.git
+cd DeskPilot
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-No git? Use **Code → Download ZIP**, unzip it, and run the last line in that folder. The installer adds the libraries and a `deskpilot` command, and can save your API key.
+No git? Download the ZIP from the [latest release](https://github.com/harsha7123/DeskPilot/releases/latest) (or **Code → Download ZIP**), unzip it, and run the last line in that folder. The installer adds the libraries and a `deskpilot` command, and can save your API key.
 
 ```powershell
 deskpilot            # start it (or double-click run.bat)
 deskpilot doctor     # what is missing, and how to fix it, in plain words
+deskpilot inspect    # step-by-step report of the last task: time, cost, what slowed it down
 ```
 
 On first launch, paste your API key when asked. It is checked, then saved for your Windows user only.
@@ -191,6 +192,33 @@ Anything else goes to Claude.
 - **One copy at a time.** Starting DeskPilot again while it runs just says so, so two copies never fight over the mouse.
 - **Offline.** Instant commands keep working without a connection.
 
+## See what each task did
+
+Every task leaves a run report: each model turn (which model, how long it thought, tokens) and each action (what it did, how long it took, whether it worked). `deskpilot inspect` prints the latest one with an estimated cost and what would make it faster; `deskpilot inspect --run 2` shows the one before.
+
+An illustrative example of the format (not a recorded run):
+
+```text
+Task      Write a thank-you note to Sam in Notepad and save it
+Models    Opus 5.5
+Time      14.2 s total   ·   first action 1.9 s   ·   model 9.8 s   ·   actions 4.4 s
+Tokens    31,420 in (27,900 cached)   ·   612 out   ·   about $0.0375
+
+Steps
+     1.9s  ✓ click_element #3  ·  180 ms
+     2.1s  ✓ type "Dear Sam, thank you so much for…"  ·  2410 ms
+     4.6s  ◆ Opus 5.5 thought for 4.4 s (402 tokens out)
+     5.0s  ✓ key "ctrl+s"  ·  90 ms
+     ...
+
+Slowest action: type (2410 ms)
+
+What would help
+  · Nothing to improve: it went straight through.
+```
+
+Reports are kept in `%APPDATA%\DeskPilot\runs` (the last 50), with keys and card numbers masked and no screenshots. They never leave your computer.
+
 ## What leaves your computer
 
 | What | Goes to | When |
@@ -265,8 +293,12 @@ python -m pytest
 python scripts/make_assets.py     # rebuild the README images
 ```
 
+Releases are cut by pushing a version tag; GitHub Actions tests it and publishes the release. See [RELEASE.md](RELEASE.md) and [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
 
 Instant commands, the Dry-run and Guide modes, the element re-check, the timing log and the doctor command were inspired by [Freefall](https://github.com/walidboulanouar/freefall) (MIT). They were reimplemented here for Windows; no Freefall code is included.
+
+Run reports (`deskpilot inspect`) and tag-driven releases were inspired by [ZeneraNeo](https://github.com/zenera-ai/ZeneraNeo) (MIT), whose runs leave an inspectable trajectory. No ZeneraNeo code is included.

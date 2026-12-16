@@ -26,7 +26,7 @@ class _LazyAnthropic:
 
 anthropic = _LazyAnthropic()
 
-from . import crashlog, history, instant, router, safety
+from . import crashlog, history, instant, router, runs, safety
 from .a11y import Accessibility
 from .screen import Screen
 from .speech import Speaker
@@ -180,6 +180,22 @@ def _valid(name: str, a) -> bool:
     if name == "ui_elements":
         return isinstance(a.get("contains", ""), str)
     return True
+
+
+def _describe(a: dict) -> str:
+    """A short, readable summary of a tool call for the run report (masked again when saved)."""
+    parts = []
+    if "id" in a:
+        parts.append(f"#{a['id']}")
+    if a.get("coordinate"):
+        parts.append(f"at {tuple(a['coordinate'])}")
+    if a.get("text"):
+        t = str(a["text"])
+        parts.append(f'"{t[:40]}…"' if len(t) > 40 else f'"{t}"')
+    for k in ("key", "contains", "app", "description"):
+        if a.get(k):
+            parts.append(str(a[k])[:60])
+    return " ".join(parts)
 
 
 def _acts(result: dict) -> bool:
@@ -439,6 +455,7 @@ class Agent:
         # Timings, like Freefall's clocks: time to first token, to first action, model vs. action time.
         self._clock = {"t0": t0, "first_token": None, "first_action": None, "model": 0.0, "act": 0.0, "turns": 0}
         self._last_reply = ""
+        self._steps, self._cost = [], 0.0
         error = None
         history.mark_running(getattr(self, "_task_label", "") or text)
         try:
@@ -479,6 +496,15 @@ class Agent:
                             "first_token_s": rel("first_token"), "first_action_s": rel("first_action"),
                             "model_s": round(c["model"], 2), "actions_s": round(c["act"], 2),
                             "turns": c["turns"], "tokens": u})
+            runs.save({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "task": getattr(self, "_task_label", ""),
+                       "mode": self.mode, "tier": self.tier,
+                       "models_used": [router.LEVELS[x]["label"] for x in self._levels_used]
+                       if self.auto else [model],
+                       "seconds": round(total, 2), "first_token_s": rel("first_token"),
+                       "first_action_s": rel("first_action"), "model_s": round(c["model"], 2),
+                       "actions_s": round(c["act"], 2), "turns": c["turns"], "tokens": dict(u),
+                       "cost_usd": round(self._cost, 5), "error": error, "result": self._last_reply[:300],
+                       "steps": self._steps})
 
     def _user_message(self, blocks: list) -> None:
         with self._lock:
@@ -664,9 +690,17 @@ class Agent:
         c["model"] = c.get("model", 0.0) + (time.monotonic() - t_req) - (c.get("act", 0.0) - act_before)
 
         u = resp.usage
-        self.usage["in"] += u.input_tokens + (u.cache_creation_input_tokens or 0)
-        self.usage["cached"] += u.cache_read_input_tokens or 0
+        t_in, t_cached = u.input_tokens + (u.cache_creation_input_tokens or 0), u.cache_read_input_tokens or 0
+        self.usage["in"] += t_in
+        self.usage["cached"] += t_cached
         self.usage["out"] += u.output_tokens
+        if getattr(self, "_steps", None) is not None:
+            label = self._cfg()["label"]
+            fast = getattr(u, "speed", None) == "fast"
+            self._cost = getattr(self, "_cost", 0.0) + runs.turn_cost(label, t_in, t_cached, u.output_tokens, fast)
+            self._steps.append({"kind": "turn", "t": round(t_req - c.get("t0", t_req), 2), "model": label,
+                                "s": round((time.monotonic() - t_req) - (c.get("act", 0.0) - act_before), 2),
+                                "in": t_in, "cached": t_cached, "out": u.output_tokens})
 
         if resp.stop_reason == "refusal" and self.auto and self.level == "light":
             # Haiku has no server-side fallback: retry the same turn one model up.
@@ -704,6 +738,20 @@ class Agent:
 
     # ---- tools -----------------------------------------------------------
     def _run_one(self, b, state) -> dict:
+        t = time.monotonic()
+        r = self._exec_one(b, state)
+        steps = getattr(self, "_steps", None)
+        if steps is not None:
+            t0 = (self._clock or {}).get("t0", t)
+            a = b.input if isinstance(b.input, dict) else {}
+            step = {"kind": "tool", "t": round(t - t0, 2), "name": a.get("action") or b.name,
+                    "detail": _describe(a), "ms": round((time.monotonic() - t) * 1000), "ok": not r.get("is_error")}
+            if r.get("is_error"):
+                step["error"] = str(r.get("content", ""))[:120]
+            steps.append(step)
+        return r
+
+    def _exec_one(self, b, state) -> dict:
         r = {"type": "tool_result", "tool_use_id": b.id, "_kind": b.name}
         if b.toolset_name:
             r["toolset_name"] = b.toolset_name

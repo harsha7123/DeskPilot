@@ -55,6 +55,7 @@ flowchart LR
 - **Esc twice** stops everything; any physical mouse or key input pauses (the listener tells your input from DeskPilot's own by the `injected` flag).
 - **Confirmations**: Claude calls `confirm_action` before sending, buying, deleting or changing settings. `safety.py` adds checks that don't rely on the model: risky button names (via `Accessibility.label_at` for pixel clicks), Ctrl+Enter, Shift+Delete, and typed card numbers or API keys. An unanswered confirmation cancels after 30 seconds.
 - **Resilience**: `Agent._turn_resilient()` retries a step through connection errors, timeouts, 429, 5xx and 529 (and error events mid-stream) with waits of 2 s up to 60 s, about 4 minutes in all; Esc twice still stops it. If actions ran before a stream broke, `_recover_partial()` tells Claude which ones and adds a fresh screenshot. `crashlog.py` logs uncaught errors from every thread and Tk, and keeps one instance running; `history.mark_running()` lets the next start offer a task that was cut off.
+- **Run reports**: `Agent._run_one()` times each action and `_turn()` records each model turn with its tokens and cost; `_run()` saves them with `runs.save()` (masked, last 50 kept). `deskpilot inspect` prints a report with the slowest action and advice.
 - **Modes**: Dry-run and Guide are enforced in the executor, not just in the prompt.
 - **Element re-check** before every accessibility action.
 - **Prompt rules**: on-screen text is treated as content, never as instructions; no passwords or card numbers.
@@ -76,6 +77,7 @@ flowchart LR
 | `deskpilot/ui.py` | Glass bar, transcript, history, overlay, dialogs |
 | `deskpilot/speech.py` | Spoken replies (Windows SAPI) |
 | `deskpilot/history.py` | Local history and timings |
+| `deskpilot/runs.py` | Run reports and `deskpilot inspect` |
 | `deskpilot/keys.py` | API key: load, check, save |
 | `deskpilot/doctor.py` | `deskpilot doctor` |
 | `tests/` | Offline tests: fake API, recorded input |

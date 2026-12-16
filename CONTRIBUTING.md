@@ -5,8 +5,8 @@ Pull requests are welcome.
 ## Setup
 
 ```powershell
-git clone https://github.com/harsha7123/Skydive_re.git
-cd Skydive_re
+git clone https://github.com/harsha7123/DeskPilot.git
+cd DeskPilot
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
